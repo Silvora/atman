@@ -1,0 +1,6 @@
+# Python 3.12。CUDA 或 CPU 构建可先按 PyTorch 安装说明选择。
+torch==2.5.1
+numpy==1.26.4
+tokenizers==0.23.2
+pyarrow==25.0.1
+filelock>=3

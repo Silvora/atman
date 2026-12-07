@@ -1,0 +1,18 @@
+# Local machine files and Python caches
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local credentials; keep documented examples
+.env
+.env.*
+!.env.example
+
+# Downloaded data, generated caches and model artifacts
+/data/raw/
+/data/processed/
+/data/tokenized/
+/outputs/
+/web/models/

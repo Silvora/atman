@@ -1,0 +1,40 @@
+{"id": "mt-01", "category": "信息提取", "messages": [{"role": "user", "content": "温室卡片上写着“棚号A9，传感器代号QF07，室温24度”。提取传感器代号，只给代号。"}], "expected": "QF07"}
+{"id": "mt-02", "category": "信息提取", "messages": [{"role": "user", "content": "上午的登记人数是81，傍晚修订为78。填一格“最新人数”，只写数字。"}], "expected": "78"}
+{"id": "mt-03", "category": "信息提取", "messages": [{"role": "user", "content": "公告为“节目录制先在松塔厅彩排，最后去云帆厅正式录制”。请只抄正式录制的厅名。"}], "expected": "云帆厅"}
+{"id": "mt-04", "category": "信息提取", "messages": [{"role": "user", "content": "黄单是寄件号000628，白单是收据781。按黄单逐字填写寄件号，只回六位数字。"}], "expected": "000628"}
+{"id": "mt-05", "category": "算术", "messages": [{"role": "user", "content": "往收纳盒里装了四排纽扣，每排七枚，再拿出三枚。盒里剩多少？只填阿拉伯数字。"}], "expected": "25"}
+{"id": "mt-06", "category": "算术", "messages": [{"role": "user", "content": "两张入场券各16元，加一张8元儿童票。收银栏总额只填数字，填多少？"}], "expected": "40"}
+{"id": "mt-07", "category": "算术", "messages": [{"role": "user", "content": "一个班把42套颜料平均分到6个抽屉，又从其中一个抽屉取走2套。这个抽屉还有几套？只写数字。"}], "expected": "5"}
+{"id": "mt-08", "category": "算术", "messages": [{"role": "user", "content": "志愿者活动在14点10分开始，14点55分结束。持续几分钟？只写数字。"}], "expected": "45"}
+{"id": "mt-09", "category": "分类", "messages": [{"role": "user", "content": "“包裹送到了，但盒子压坏了”应交给哪组？从“售后服务”和“下单咨询”中选一个，只写组名。"}], "expected": "售后服务"}
+{"id": "mt-10", "category": "分类", "messages": [{"role": "user", "content": "来信问“你们周末几点开门”。请选择“营业时间”“交通路线”“失物招领”中的一项，只返回标签。"}], "expected": "营业时间"}
+{"id": "mt-11", "category": "分类", "messages": [{"role": "user", "content": "书架上有三个标签“小说、食谱、地图”。《家常汤的二十种做法》放哪一栏？只写标签。"}], "expected": "食谱"}
+{"id": "mt-12", "category": "分类", "messages": [{"role": "user", "content": "“能把合作细节发我邮箱吗？”属于“询问信息”或“拒绝邀请”哪一种？只回类别。"}], "expected": "询问信息"}
+{"id": "mt-13", "category": "结构化输出", "messages": [{"role": "user", "content": "传达室收到一件蓝色包裹，重量5公斤。只输出 JSON，两个键为“颜色”和“公斤数”，公斤数用数字。"}], "expected": {"颜色": "蓝色", "公斤数": 5}}
+{"id": "mt-14", "category": "结构化输出", "messages": [{"role": "user", "content": "清单写有两件物品，先是手电筒，后是便签纸。只给按顺序列出这两项的 JSON 字符串数组。"}], "expected": ["手电筒", "便签纸"]}
+{"id": "mt-15", "category": "结构化输出", "messages": [{"role": "user", "content": "请把橱柜记录“层号3，物件名玻璃盘”转换为 JSON 对象，只保留“层号”和“物件名”，层号用数字。"}], "expected": {"层号": 3, "物件名": "玻璃盘"}}
+{"id": "mt-16", "category": "结构化输出", "messages": [{"role": "user", "content": "把奇数 5、11、19 倒着排列，只给由数字组成的 JSON 数组。"}], "expected": [19, 11, 5]}
+{"id": "mt-17", "category": "多轮记忆", "messages": [{"role": "user", "content": "第一册画簿交给了楚宁，第二册给了许清。"}, {"role": "assistant", "content": "收到。"}, {"role": "user", "content": "第二册现在归谁？只给名字。"}], "expected": "许清"}
+{"id": "mt-18", "category": "多轮记忆", "messages": [{"role": "user", "content": "我要把展板取名为“木桥”。"}, {"role": "assistant", "content": "好的，已经记下。"}, {"role": "user", "content": "刚确认，要把展板名改成“晚风”。"}, {"role": "assistant", "content": "明白。"}, {"role": "user", "content": "打印时该用哪两个字？只写标题。"}], "expected": "晚风"}
+{"id": "mt-19", "category": "多轮记忆", "messages": [{"role": "user", "content": "先记一行配色说明：窗框用青灰，椅背用米白。"}, {"role": "assistant", "content": "记住了。"}, {"role": "user", "content": "只写窗框要涂的颜色。"}], "expected": "青灰"}
+{"id": "mt-20", "category": "多轮记忆", "messages": [{"role": "user", "content": "采购单是50603，入库单是04827。"}, {"role": "assistant", "content": "已记录两个号码。"}, {"role": "user", "content": "我现在填入库那张，空格里只要单号。"}], "expected": "04827"}
+{"id": "mt-21", "category": "日常沟通", "messages": [{"role": "user", "content": "早啊，刚端起第一杯豆浆。跟我打个招呼吧。"}], "rubric": "用自然口吻向对方问早，允许顺势回应豆浆，避免列建议或编造对方经历。"}
+{"id": "mt-22", "category": "日常沟通", "messages": [{"role": "user", "content": "小陈把落在排练室的围巾带给我了。我想发一句谢谢，你帮我措辞。"}], "rubric": "从说话者角度，用一句可以直接发给小陈的话感谢带回围巾。"}
+{"id": "mt-23", "category": "日常沟通", "messages": [{"role": "user", "content": "我迟到十分钟才到棋社，想用一句话向等我的朋友道歉。"}], "rubric": "一句得体的道歉，承认让朋友等待，不虚构借口。"}
+{"id": "mt-24", "category": "日常沟通", "messages": [{"role": "user", "content": "店员说这个颜色卖完了，我想问下周会不会到货。帮我说得礼貌点。"}], "rubric": "能直接对店员说，询问该颜色下周是否补货，语气礼貌。"}
+{"id": "mt-25", "category": "解释", "messages": [{"role": "user", "content": "给小学生解释一下，为什么站在路灯下会看到自己的影子？两句话以内。"}], "rubric": "两句以内说明身体挡住了一部分灯光，地面对应区域较暗，语言通俗。"}
+{"id": "mt-26", "category": "解释", "messages": [{"role": "user", "content": "纸风车迎着风为什么会转？用简单的话讲到我听懂就好。"}], "rubric": "把风推动倾斜叶片与叶片带动轴转动联系起来，清楚自然。"}
+{"id": "mt-27", "category": "解释", "messages": [{"role": "user", "content": "一本书的目录和索引有什么区别？各说清楚它是怎么帮我找内容的。"}], "rubric": "目录按章节结构列出内容，索引按词条或主题指向相关页码，区分两者。"}
+{"id": "mt-28", "category": "解释", "messages": [{"role": "user", "content": "新手问，笔记放在个人电脑里和备份起来有什么区别？给个日常例子。"}], "rubric": "说明备份是额外的可恢复副本，举出原件丢失或损坏后找回的例子。"}
+{"id": "mt-29", "category": "建议与规划", "messages": [{"role": "user", "content": "明天要带便当和公交卡出门。我老是忘东西，给我两个今晚就能做的小动作。"}], "rubric": "恰好两条不同的可执行建议，能帮助携带便当和公交卡，符合今晚可做。"}
+{"id": "mt-30", "category": "建议与规划", "messages": [{"role": "user", "content": "一家三口周日只有半小时整理客厅。帮我们分工，每人一件事。"}], "rubric": "三项实际可并行或协调的客厅整理工作，给三个人各分配一件，符合时间约束。"}
+{"id": "mt-31", "category": "建议与规划", "messages": [{"role": "user", "content": "我在走廊捡到一串没有姓名牌的钥匙。学校里可以先做什么？给一个建议即可。"}], "rubric": "一个可实施的交给学校失物招领或值班人员等建议。"}
+{"id": "mt-32", "category": "建议与规划", "messages": [{"role": "user", "content": "我们想在十分钟内决定周五聚餐吃什么。给两步简单的讨论办法。"}], "rubric": "给两步可执行并能在限定时间内作出选择的办法，避免无关菜谱。"}
+{"id": "mt-33", "category": "写作与改写", "messages": [{"role": "user", "content": "我们的小乐队本周排练从周二改到周四，仍在301室。代写一条能发到群里的通知。"}], "rubric": "写成可直接转发的通知，包含周二改周四及301室，避免虚构时间与成员。"}
+{"id": "mt-34", "category": "写作与改写", "messages": [{"role": "user", "content": "把“你怎么还不把海报交过来？”改得客气一点，同时保留催交的意思。"}], "rubric": "礼貌询问或提醒交海报，保留原请求，输出改写后的话。"}
+{"id": "mt-35", "category": "写作与改写", "messages": [{"role": "user", "content": "给旧物交换摊写一句招呼语，邀请路过的同学用闲置文具换喜欢的东西。"}], "rubric": "一句有邀请意味、适合现场张贴的话，包含闲置文具交换的信息。"}
+{"id": "mt-36", "category": "写作与改写", "messages": [{"role": "user", "content": "把这句话变得更简洁，保留时间和地点：“我们将于本周五当天，在学校食堂门口这个地方发放午餐券。”"}], "rubric": "保留本周五、学校食堂门口、发午餐券三个事实，删除赘词。"}
+{"id": "mt-37", "category": "摘要", "messages": [{"role": "user", "content": "用一句话概括这条留言：“体育馆的地板昨晚进行了打蜡保养。为了等地面干透，今天上午的舞蹈课改到活动楼二楼。”"}], "rubric": "一句话保留体育馆地面保养和今天上午舞蹈课改到活动楼二楼。"}
+{"id": "mt-38", "category": "摘要", "messages": [{"role": "user", "content": "群里三条消息是“投票结束了”“九人选周六”“活动就放在周六上午”。请用一句话告诉没看群的人最后决定。"}], "rubric": "一句话说明活动定在周六上午，避免把投票人数当作活动人数。"}
+{"id": "mt-39", "category": "翻译", "messages": [{"role": "user", "content": "给外国朋友发消息。把“图书室今天提前半小时关门”译成自然的英文，只写译文。"}], "rubric": "英文准确表达图书室今天比平常早半小时关门，仅给译文。"}
+{"id": "mt-40", "category": "翻译", "messages": [{"role": "user", "content": "把这句便签译成中文：Please leave the blue folder on the front desk before lunch."}], "rubric": "译文包含午餐前、蓝色文件夹和放在前台三项要点。"}

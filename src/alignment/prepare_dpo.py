@@ -1,0 +1,228 @@
+"""下载 MiniMind 公开偏好数据，沿用 SFT 对话模板，按提示划分 DPO 训练和验证集。"""
+
+import argparse
+from collections import Counter
+from contextlib import ExitStack
+import hashlib
+from http.client import HTTPException
+import json
+import operator
+from pathlib import Path
+import re
+import shutil
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+import unicodedata
+from urllib.request import urlopen
+
+from filelock import FileLock
+
+from src.pretraining.data import sha256_file
+from .data import ROOT, load_sft_tokenizer
+
+REVISION = "312afb4f76391145c6902f765bb51691c09a12f5"
+SOURCE_SHA256 = "ee934a8a455ccc99d1334d63e1254dd1d64f497fd067cfcbb71e3043f5b46768"
+DATASET = "https://huggingface.co/datasets/jingyaogong/minimind_dataset"
+URLS = (
+    "https://modelscope.cn/datasets/gongjy/minimind_dataset/resolve/master/dpo.jsonl",
+    f"{DATASET}/resolve/{REVISION}/dpo.jsonl",
+)
+RAW = ROOT / "data/raw/minimind_dpo.jsonl"
+SPLITS = ("train", "validation")
+INTEGER_EQUATION = re.compile(r"([+-]?[0-9]{1,60})\s*([-+*×])\s*([+-]?[0-9]{1,60})\s*=\s*([+-]?[0-9]{1,120})[.!。]?")
+OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "×": operator.mul}
+
+
+def minimind_source():
+    """两个站点使用同一 SHA-256 校验，下载中断不会发布残缺文件。"""
+    RAW.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(RAW) + ".lock"):
+        if RAW.exists():
+            if sha256_file(RAW) != SOURCE_SHA256:
+                raise ValueError(f"本地 MiniMind 文件校验失败，请检查 {RAW}")
+            return RAW
+        failures = []
+        for url in URLS:
+            with NamedTemporaryFile(dir=RAW.parent, suffix=".part", delete=False) as tmp:
+                path = Path(tmp.name)
+            try:
+                print(f"下载 MiniMind 偏好数据 {url}", flush=True)
+                with urlopen(url, timeout=30) as stream, path.open("wb") as output:
+                    shutil.copyfileobj(stream, output)
+                if sha256_file(path) != SOURCE_SHA256:
+                    raise ValueError("SHA-256 校验失败")
+                path.replace(RAW)
+                return RAW
+            except (OSError, ValueError, HTTPException) as error:
+                failures.append(f"{url}: {error}")
+            finally:
+                path.unlink(missing_ok=True)
+        raise RuntimeError("MiniMind 数据下载失败\n" + "\n".join(failures))
+
+
+def messages(raw):
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("invalid_conversation")
+    result = []
+    for turn in raw:
+        if not isinstance(turn, dict) or turn.get("tools") or turn.get("tool_calls"):
+            raise ValueError("invalid_turn")
+        role, text = turn.get("role"), turn.get("content")
+        if role not in ("user", "assistant", "system") or not isinstance(text, str) or not text.strip():
+            raise ValueError("invalid_turn")
+        result.append({"role": role, "content": text.replace("\r\n", "\n").replace("\r", "\n")})
+    return result
+
+
+def unpack(record):
+    if not isinstance(record, dict):
+        raise ValueError("invalid_pair")
+    good, bad = record.get("chosen"), record.get("rejected")
+    if isinstance(good, list) and isinstance(bad, list):
+        chosen, rejected = messages(good), messages(bad)
+        if chosen[:-1] != rejected[:-1] or chosen[-1]["role"] != "assistant" or rejected[-1]["role"] != "assistant":
+            raise ValueError("different_histories_or_roles")
+        history, good, bad = chosen[:-1], chosen[-1]["content"], rejected[-1]["content"]
+    else:
+        history = messages(record.get("messages"))
+    if not history or history[-1]["role"] != "user":
+        raise ValueError("invalid_prompt")
+    roles = [m["role"] for m in history]
+    if roles[0] == "system":
+        roles = roles[1:]
+    if any(role != ("user", "assistant")[i % 2] for i, role in enumerate(roles)):
+        raise ValueError("invalid_prompt")
+    if not all(isinstance(answer, str) and answer.strip() for answer in (good, bad)):
+        raise ValueError("empty_or_invalid_answer")
+    return {"messages": history, "chosen": good, "rejected": bad}
+
+
+def normal(text):
+    # 仅用于判重，实际送入模型的文本保留大小写、换行和代码缩进。
+    return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
+
+
+def prompt_hash(history):
+    roles_and_text = [(m["role"], normal(m["content"])) for m in history]
+    data = json.dumps(roles_and_text, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def eval_user_texts(files):
+    excluded = set()
+    for file in files:
+        for line in file.read_text(encoding="utf-8").splitlines():
+            for turn in messages(json.loads(line)["messages"]):
+                if turn["role"] == "user":
+                    excluded.add(normal(turn["content"]))
+    return excluded
+
+
+def select(row, tokenizer, blocked, seen, max_seq_len):
+    history = row["messages"]
+    if any(normal(turn["content"]) in blocked for turn in history if turn["role"] == "user"):
+        raise ValueError("eval_overlap")
+    key = prompt_hash(history)
+    if key in seen:
+        raise ValueError("duplicate_prompt")
+    # MiniMind 中有些“优选”含可直接证伪的算式。只核查整条回复恰为单个整数等式的情形。
+    equation = INTEGER_EQUATION.fullmatch(normal(row["chosen"]).replace("−", "-"))
+    if equation:
+        a, op, b, result = equation.groups()
+        if OPERATIONS[op](int(a), int(b)) != int(result):
+            raise ValueError("incorrect_chosen_equation")
+    texts = [m["content"] for m in history] + [row["chosen"], row["rejected"]]
+    encoded = tokenizer.encode_batch(texts, add_special_tokens=False)
+    good, bad = encoded[-2].ids, encoded[-1].ids
+    if good == bad or row["chosen"].strip() == row["rejected"].strip():
+        raise ValueError("identical_answers")
+    # BOS、各轮 role + 内容 + end、最后的 assistant。目标另含一个 end；
+    # 计算下一个 token 时，模型输入比拼接后的完整序列短 1 个 token。
+    prefix = 2 + sum(2 + len(part.ids) for part in encoded[:-2])
+    if prefix + max(len(good), len(bad)) > max_seq_len:
+        raise ValueError("over_context")
+    seen.add(key)
+    return key
+
+
+def prepare(source, tokenizer_path, out, max_seq_len, validation_ratio, eval_files):
+    fingerprint = sha256_file(source)
+    settings = {
+        "format_version": 1,
+        "filter_version": 2,
+        "source_sha256": fingerprint,
+        "tokenizer_sha256": sha256_file(tokenizer_path),
+        "max_seq_len": max_seq_len,
+        "validation_ratio": validation_ratio,
+        "eval_sha256": {f.name: sha256_file(f) for f in eval_files},
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(out) + ".lock"):
+        if out.exists() and any(out.iterdir()):
+            old = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            if any(old.get(k) != v for k, v in settings.items()):
+                raise ValueError("输入数据或留出题/配置发生变化，请使用新的 --output-dir")
+            for name, digest in old["files_sha256"].items():
+                if sha256_file(out / name) != digest:
+                    raise ValueError(f"已有文件校验失败：{out / name}")
+            return old
+
+        tokenizer, _ = load_sft_tokenizer(tokenizer_path)
+        excluded, seen = eval_user_texts(eval_files), set()
+        threshold = int((1 << 64) * validation_ratio)
+        stats = Counter()
+        with TemporaryDirectory(dir=out.parent, prefix=".dpo-prepare-") as tmp:
+            staging = Path(tmp) / "dataset"
+            staging.mkdir()
+            with ExitStack() as stack:
+                writers = {s: stack.enter_context((staging / f"{s}.jsonl").open("w", encoding="utf-8"))
+                           for s in SPLITS}
+                with source.open(encoding="utf-8") as rows:
+                    for line_number, line in enumerate(rows, start=1):
+                        stats["input"] += 1
+                        try:
+                            record = json.loads(line)
+                        except ValueError as error:
+                            raise ValueError(f"第 {line_number} 行 JSON 损坏：{source}") from error
+                        try:
+                            row = unpack(record)
+                            key = select(row, tokenizer, excluded, seen, max_seq_len)
+                        except ValueError as error:
+                            stats[str(error)] += 1
+                            continue
+                        split = "validation" if int(key[:16], 16) < threshold else "train"
+                        # 保留原始行号，方便定位上游偏好标注并审核训练样本。
+                        row["source_line"] = line_number
+                        writers[split].write(json.dumps(row, ensure_ascii=False) + "\n")
+                        stats[split] += 1
+            if any(not stats[s] for s in SPLITS):
+                raise ValueError(f"需要非空的训练集与验证集，请检查数据及划分参数：{stats}")
+            files = {f"{s}.jsonl": sha256_file(staging / f"{s}.jsonl") for s in SPLITS}
+            manifest = {**settings, "source_file": source.name, "counts": dict(stats), "files_sha256": files}
+            if fingerprint == SOURCE_SHA256:
+                manifest["source_url"] = URLS[1]
+            (staging / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2)
+                                                   + "\n", encoding="utf-8")
+            if out.is_dir():
+                out.rmdir()
+            staging.rename(out)
+            return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, help="本地公开偏好对 JSONL，默认自动下载 MiniMind dpo.jsonl")
+    parser.add_argument("--tokenizer", type=Path, default=ROOT / "outputs/tokenizer/tokenizer.json")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "data/processed/dpo")
+    parser.add_argument("--max-seq-len", type=int, default=512, help="任一回答分支超出该模型上下文时跳过整对")
+    parser.add_argument("--validation-ratio", type=float, default=0.02)
+    args = parser.parse_args()
+    if args.max_seq_len < 2 or not 0 < args.validation_ratio < 1:
+        parser.error("上下文长度至少为 2，验证比例须在 (0, 1) 内")
+    eval_files = sorted((ROOT / "data/eval").glob("*.jsonl"))
+    manifest = prepare(args.input or minimind_source(), args.tokenizer, args.output_dir,
+                       args.max_seq_len, args.validation_ratio, eval_files)
+    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Atman · 模型对话</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #202e28;
+      --muted: #57685f;
+      --line: #d3dcd3;
+      --green: #195b43;
+      --paper: #fffefb;
+      font-family: "DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--ink);
+      background: #f3f5ef;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled, fieldset:disabled button { cursor: default; opacity: .58; }
+    :focus-visible { outline: 3px solid #33916d; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .wrap { width: min(calc(100% - 56px), 1160px); margin: auto; }
+    header { border-bottom: 1px solid var(--line); }
+    .bar { min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+    .brand { font: 600 32px/1 "Baskervville", Georgia, serif; letter-spacing: -.07em; }
+    #model-status { margin: 0; font-size: .87rem; color: var(--muted); text-align: right; }
+    main { padding-block: clamp(30px, 5.3vw, 74px); }
+    h1, .reading { font-family: "Source Han Serif SC", "Songti SC", "Noto Serif CJK SC", "SimSun", serif; }
+    h1 { font-size: clamp(2.45rem, 4.4vw, 3.65rem); line-height: 1.15; margin: 0 0 .7rem; letter-spacing: -.055em; }
+    .intro { margin: 0 0 28px; line-height: 1.6; color: var(--muted); }
+    .desk { display: grid; grid-template-columns: 1.1fr 1fr; background: var(--paper);
+            border: 1px solid #c7d3c8; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 26px #263e3010; }
+    .compose, .result { min-width: 0; padding: clamp(20px, 2.8vw, 38px); }
+    .compose { border-right: 1px solid var(--line); }
+    .result { background: #fbfcf7; display: flex; flex-direction: column; }
+    h2, .field-title { display: block; font-weight: 650; font-size: 1.06rem; margin: 0; }
+    .reading { font-size: 1.13rem; line-height: 1.95; }
+    textarea { width: 100%; resize: vertical; min-height: 180px; padding: 16px 18px; margin: 15px 0 8px;
+               border: 1px solid #b8c7ba; border-radius: 7px; background: white; }
+    textarea::placeholder { color: #728079; }
+    .examples { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .8rem; }
+    .examples > span { margin-right: 3px; }
+    .example { border: 1px solid var(--line); border-radius: 5px; background: transparent; padding: 5px 8px; }
+    .example:hover, .copy:hover { border-color: #799688; background: #eef3ed; }
+    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .options { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line);
+               display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .options label { display: flex; justify-content: space-between; align-items: baseline; font-size: .86rem; color: var(--muted); margin-bottom: 8px; }
+    input[type=number] { width: 100%; padding: 7px 10px; background: white; border: 1px solid #b8c7ba; border-radius: 5px; }
+    input[type=range] { width: 100%; height: 28px; margin: 2px 0; accent-color: var(--green); cursor: pointer; }
+    output, #runtime { font-variant-numeric: tabular-nums; }
+    .submit { margin-top: 22px; min-height: 43px; background: var(--green); color: white; font-weight: 650;
+              padding: 8px 20px; border: 0; border-radius: 6px; }
+    .submit:not(:disabled):hover { background: #104632; }
+    .result-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+    .copy { font-size: .81rem; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; }
+    .model-picker { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .model-picker select { border: 1px solid #a4b6a9; border-radius: 5px; background: var(--paper); padding: 5px 8px; }
+    #stop { margin-left: 12px; }
+    .sheet { background: repeating-linear-gradient(transparent 0, transparent calc(2.2rem - 1px), #dce4d9 calc(2.2rem - 1px), #dce4d9 2.2rem);
+             height: clamp(205px, 40vh, 24rem); flex: none; overflow-y: auto;
+             scrollbar-gutter: stable; background-attachment: local; }
+    #completion, #placeholder { margin: 0; padding: 0; line-height: 2.2rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+    #placeholder { color: var(--muted); font-size: .94rem; }
+    #transcript p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 2.2rem; }
+    #transcript .speaker { color: var(--green); font-weight: 650; font-size: .85rem; }
+    #runtime, #feedback { font-size: .82rem; color: var(--muted); }
+    #runtime { margin: 14px 0 0; text-align: right; }
+    #feedback:not(:empty) { display: block; margin-top: 12px; }
+    #feedback.error { color: #933d2f; }
+    @media (max-width: 740px) {
+      .wrap { width: min(calc(100% - 28px), 580px); }
+      .bar { min-height: 56px; }
+      .desk { grid-template-columns: 1fr; }
+      .compose { border-right: 0; border-bottom: 1px solid var(--line); }
+      .options { gap: 15px; }
+      textarea { min-height: 142px; }
+      .result { min-height: 250px; }
+    }
+  </style>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <span class="brand" lang="en">Atman</span>
+    <div class="model-picker">
+      <label for="model-select">模型</label>
+      <select id="model-select">
+        <optgroup label="指令微调 · 对话">
+          <option value="sft-m" selected>Atman M · 通用 SFT</option>
+          <option value="sft-multitask-m" hidden disabled>Atman M · 多任务专项 SFT</option>
+          <option value="sft-s">Atman S · 通用 SFT</option>
+          <option value="sft-multitask-s" hidden disabled>Atman S · 多任务专项 SFT</option>
+        </optgroup>
+        <optgroup label="预训练 · 文本续写">
+          <option value="s">Atman S · 基座</option>
+          <option value="m">Atman M · 基座</option>
+        </optgroup>
+      </select>
+      <p id="model-status" role="status">正在读取模型信息…</p>
+    </div>
+  </div></header>
+  <main class="wrap">
+    <h1>模型对话</h1>
+    <p class="intro">向模型提问，或接着上一轮回答追问。</p>
+    <div class="desk">
+      <form class="compose" id="compose">
+        <fieldset id="fields">
+          <label for="prompt" class="field-title">你的问题</label>
+          <textarea class="reading" id="prompt" name="prompt" required placeholder="输入问题…"></textarea>
+          <div class="examples" aria-label="示例">
+            <span>试试</span>
+            <button type="button" class="example" data-prompt="人工智能是一种">概念解释</button>
+            <button type="button" class="example" data-prompt="夜里，最后一班火车停在了小镇的站台上。">故事开头</button>
+            <button type="button" class="example" data-prompt="学习一门新知识时，">日常经验</button>
+          </div>
+          <div class="options">
+            <div>
+              <label for="length">最多生成 token 数</label>
+              <input id="length" type="number" inputmode="numeric" min="1" max="512" step="1" value="128" required>
+            </div>
+            <div>
+              <label for="temperature">采样温度 <output id="temperature-display" for="temperature">0.0</output></label>
+              <input id="temperature" type="range" min="0" max="2" step="0.1" value="0">
+            </div>
+          </div>
+          <button type="submit" id="submit" class="submit" disabled>发送</button>
+          <button type="button" id="reset-chat" class="copy" hidden>新对话</button>
+        </fieldset>
+        <button type="button" class="copy" id="stop" hidden>停止生成</button>
+        <span id="feedback" role="status" aria-live="polite"></span>
+      </form>
+      <section class="result" aria-labelledby="result-title">
+        <div class="result-head">
+          <h2 id="result-title">对话记录</h2>
+          <button id="copy" type="button" class="copy" hidden>复制</button>
+        </div>
+        <div class="sheet" id="sheet" tabindex="0" role="region" aria-labelledby="result-title" aria-busy="false">
+          <p id="placeholder">生成的文本将在这里显示。</p>
+          <div id="transcript"></div>
+          <p id="completion" class="reading" hidden></p>
+        </div>
+        <p id="runtime" hidden></p>
+      </section>
+    </div>
+  </main>
+  <script type="module">
+    class AtmanTokenizer {
+      constructor(config) {
+        const { model } = config;
+        if (model.type !== 'BPE' || config.pre_tokenizer?.type !== 'ByteLevel' ||
+            config.pre_tokenizer.add_prefix_space || !config.pre_tokenizer.use_regex ||
+            config.normalizer || config.post_processor || config.decoder?.type !== 'ByteLevel') {
+          throw new Error('词表需要与本模型的 ByteLevel BPE 配置一致');
+        }
+        this.vocab = new Map(Object.entries(model.vocab));
+        this.vocabSize = this.vocab.size;
+        this.bosId = this.vocab.get('<|bos|>');
+        this.eosId = this.vocab.get('<|eos|>');
+        this.special = new Map(config.added_tokens.map(entry => [entry.content, entry.id]));
+        this.skip = new Set(config.added_tokens.filter(entry => entry.special).map(entry => entry.id));
+        const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const terms = [...this.special.keys()].sort((a, b) => b.length - a.length);
+        this.specialPattern = new RegExp('(' + terms.map(escapeRegex).join('|') + ')', 'gu');
+        // ByteLevel 的字节映射保留可打印字符，其余字节从 U+0100 起分配。
+        const alphabet = [];
+        const byteOf = new Map();
+        let nextChar = 256;
+        for (let byte = 0; byte < 256; byte++) {
+          const visible = (byte >= 33 && byte <= 126) || (byte >= 161 && byte <= 172) || byte >= 174;
+          const symbol = String.fromCharCode(visible ? byte : nextChar++);
+          alphabet[byte] = this.vocab.get(symbol);
+          byteOf.set(symbol, byte);
+        }
+        this.alphabet = alphabet;
+        this.encoder = new TextEncoder();
+        this.decoder = new TextDecoder('utf-8', {ignoreBOM: true});
+        this.bytes = [];
+        for (const [token, id] of this.vocab) {
+          if (!this.skip.has(id)) this.bytes[id] = Uint8Array.from(token, ch => byteOf.get(ch));
+        }
+        this.merges = new Map();
+        model.merges.forEach(([left, right], rank) => {
+          const key = this.vocab.get(left) * this.vocabSize + this.vocab.get(right);
+          this.merges.set(key, {rank, id: this.vocab.get(left + right)});
+        });
+      }
+
+      encode(text, recognizeSpecial = true) {
+        const ids = [];
+        // 与训练端 GPT-2 预切分规则一致；特殊标记单独匹配。
+        const chunks = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\p{White_Space}\p{L}\p{N}]+|\p{White_Space}+(?![^\p{White_Space}])|\p{White_Space}+/gu;
+        for (const part of recognizeSpecial ? text.split(this.specialPattern) : [text]) {
+          if (recognizeSpecial && this.special.has(part)) {
+            ids.push(this.special.get(part));
+            continue;
+          }
+          for (const match of part.matchAll(chunks)) {
+            let piece = Array.from(this.encoder.encode(match[0]), byte => this.alphabet[byte]);
+            while (piece.length > 1) {
+              let best;
+              for (let i = 1; i < piece.length; i++) {
+                const merge = this.merges.get(piece[i - 1] * this.vocabSize + piece[i]);
+                if (merge && (!best || merge.rank < best.rank)) best = merge;
+              }
+              if (!best) break;
+              const merged = [];
+              for (let i = 0; i < piece.length; i++) {
+                if (i + 1 < piece.length && this.merges.get(piece[i] * this.vocabSize + piece[i + 1]) === best) {
+                  merged.push(best.id);
+                  i++;
+                } else {
+                  merged.push(piece[i]);
+                }
+              }
+              piece = merged;
+            }
+            for (const id of piece) ids.push(id);
+          }
+        }
+        return ids;
+      }
+
+      decode(ids) {
+        const bytes = [];
+        for (const id of ids) {
+          if (!this.skip.has(id)) for (const byte of this.bytes[id]) bytes.push(byte);
+        }
+        // 多个 token 可以构成同一个汉字，须把完整字节序列一起解码。
+        return this.decoder.decode(Uint8Array.from(bytes));
+      }
+    }
+
+    const el = id => document.getElementById(id);
+    const form = el('compose');
+    const modelSelect = el('model-select');
+    const promptBox = el('prompt');
+    const sheet = el('sheet');
+    const output = el('completion');
+    const placeholder = el('placeholder');
+    const transcript = el('transcript');
+    const feedback = el('feedback');
+    const pauseForPaint = () => new Promise(resolve => setTimeout(resolve, 0));
+    let runtime, config, tokenizer, session;
+    let generationInProgress = false;
+    let stopRequested = false;
+    let historyIds = [];
+    let lastQuestion = '';
+    const chatMode = () => modelSelect.value.startsWith('sft-');
+    const submitLabel = () => chatMode() ? '发送' : '生成续写';
+    const examples = {
+      chat: [
+        ['概念解释', '请用一句话解释什么是人工智能。'],
+        ['信息提取', '会议定在周三下午三点。只写星期几。'],
+        ['多轮记忆', '我的取件码是 4832，请先记住。']
+      ],
+      base: [
+        ['概念解释', '人工智能是一种'],
+        ['故事开头', '夜里，最后一班火车停在了小镇的站台上。'],
+        ['日常经验', '学习一门新知识时，']
+      ]
+    };
+    let customTemperature = false;
+
+    function feedbackText(message, isError = false) {
+      feedback.classList.toggle('error', isError);
+      feedback.textContent = message;
+    }
+
+    function clearOutput() {
+      output.textContent = '';
+      sheet.scrollTop = 0;
+      el('copy').hidden = el('runtime').hidden = output.hidden = true;
+      placeholder.textContent = chatMode() ? '回答将在这里显示。' : '生成的文本将在这里显示。';
+      placeholder.hidden = false;
+    }
+
+    function resetConversation() {
+      historyIds = [];
+      lastQuestion = '';
+      transcript.replaceChildren();
+      el('reset-chat').hidden = true;
+      clearOutput();
+      feedbackText('');
+    }
+
+    function updateMode() {
+      const chat = chatMode();
+      document.querySelector('h1').textContent = chat ? '模型对话' : '文本续写';
+      document.title = 'Atman · ' + document.querySelector('h1').textContent;
+      document.querySelector('.intro').textContent = chat ? '向模型提问，或接着上一轮回答追问。' : '输入文本开头，用基座模型在浏览器中续写。';
+      document.querySelector('label[for="prompt"]').textContent = chat ? '你的问题' : '文本开头';
+      promptBox.placeholder = chat ? '输入问题…' : '在这里输入一句话或一段文字…';
+      el('result-title').textContent = chat ? '对话记录' : '续写结果';
+      el('submit').textContent = submitLabel();
+      document.querySelectorAll('.example').forEach((button, i) => {
+        [button.textContent, button.dataset.prompt] = examples[chat ? 'chat' : 'base'][i];
+      });
+      if (!customTemperature) {
+        el('temperature').value = chat ? '0' : '0.8';
+        el('temperature-display').value = Number(el('temperature').value).toFixed(1);
+      }
+    }
+
+    function chatLine(text, speaker = false) {
+      const line = document.createElement('p');
+      line.className = speaker ? 'speaker' : 'reading';
+      line.textContent = text;
+      transcript.append(line);
+    }
+
+    function modelFile(size, file) {
+      return new URL('./models/' + size + '/' + file, document.baseURI).href;
+    }
+
+    // 更换模型先释放旧会话。模型文件按需加载，选择尚未导出的模型不会借用旧权重。
+    async function selectModel() {
+      modelSelect.disabled = true;
+      el('submit').disabled = true;
+      const size = modelSelect.value;
+      const name = modelSelect.selectedOptions[0].textContent;
+      const status = el('model-status');
+      status.textContent = '正在读取 ' + name + ' 模型信息…';
+      // 切换模型后可直接重发上一道题，每个模型独立开始一场对话。
+      if (!promptBox.value.trim()) promptBox.value = lastQuestion;
+      promptBox.setCustomValidity('');
+      updateMode();
+      resetConversation();
+      config = tokenizer = null;
+      try {
+        if (session) {
+          const oldSession = session;
+          session = null;
+          await oldSession.release();
+        }
+        const response = await fetch(modelFile(size, 'config.json'), {cache: 'no-cache'});
+        if (response.status === 404) throw new Error(name + ' 尚未导出。导出后刷新页面即可使用。');
+        if (!response.ok) throw new Error('读取模型配置失败（HTTP ' + response.status + '）。');
+        const info = await response.json();
+        if (!Number.isSafeInteger(info.context_length) || info.context_length < 1) {
+          throw new Error('模型配置缺少有效的上下文长度。');
+        }
+        config = info;
+        status.textContent = '浏览器 CPU · 上下文 ' + config.context_length + ' token';
+        el('submit').disabled = false;
+      } catch (error) {
+        status.textContent = name + ' 暂不可用';
+        feedbackText(error.message, true);
+      } finally {
+        modelSelect.disabled = false;
+      }
+    }
+
+    async function loadModel(size) {
+      if (session) return;
+      const name = modelSelect.selectedOptions[0].textContent;
+      feedbackText('正在加载 ' + name + ' 权重和分词器，首次加载需要一些时间…');
+      if (!runtime) {
+        const ort = await import('./vendor/ort.wasm.min.mjs');
+        runtime = ort.default ?? ort;
+        runtime.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
+        runtime.env.wasm.numThreads = 1;
+        runtime.env.wasm.proxy = false;
+      }
+      const response = await fetch(modelFile(size, 'tokenizer.json'));
+      if (!response.ok) throw new Error('找不到 ' + name + ' 分词器。');
+      tokenizer = new AtmanTokenizer(await response.json());
+      if (chatMode() && ['<|bos|>', '<|user|>', '<|assistant|>', '<|end|>', '<|eos|>'].some(tag => !tokenizer.special.has(tag))) {
+        throw new Error('SFT 词表缺少对话标记。');
+      }
+      session = await runtime.InferenceSession.create(modelFile(size, 'model.onnx'), {executionProviders: ['wasm']});
+    }
+
+    function sample(logits, temperature) {
+      let best = 0;
+      for (let i = 1; i < logits.length; i++) {
+        if (logits[i] > logits[best]) best = i;
+      }
+      if (temperature === 0) return best;
+      const ranked = Uint32Array.from(logits.keys()).sort((a, b) => logits[b] - logits[a]).subarray(0, 40);
+      const weights = Array.from(ranked, id => Math.exp((logits[id] - logits[best]) / temperature));
+      let draw = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+      for (let i = 0; i < ranked.length; i++) {
+        draw -= weights[i];
+        if (draw < 0) return ranked[i];
+      }
+      return ranked[ranked.length - 1];
+    }
+
+    async function predict(ids, temperature) {
+      const windowIds = ids.slice(-config.context_length);
+      const input = new runtime.Tensor('int64', BigInt64Array.from(windowIds, BigInt), [1, windowIds.length]);
+      let predictions;
+      try {
+        predictions = await session.run({input_ids: input});
+        return sample(predictions.logits.data, temperature);
+      } finally {
+        input.dispose();
+        if (predictions) Object.values(predictions).forEach(tensor => tensor.dispose());
+      }
+    }
+
+    async function generate() {
+      await loadModel(modelSelect.value);
+      const chat = chatMode();
+      const question = promptBox.value;
+      const endId = tokenizer.special.get('<|end|>');
+      const content = tokenizer.encode(question, !chat);
+      let ids;
+      if (chat) {
+        // 正文使用普通 BPE 编码，角色和回合结束标记由页面插入。
+        const prefix = historyIds.length ? historyIds : [tokenizer.bosId];
+        ids = [...prefix, tokenizer.special.get('<|user|>'), ...content, endId, tokenizer.special.get('<|assistant|>')];
+        if (output.textContent) chatLine(output.textContent);
+        chatLine('你', true);
+        chatLine(question);
+        chatLine('助手', true);
+        el('reset-chat').hidden = false;
+      } else {
+        ids = [tokenizer.bosId, ...content];
+      }
+      output.textContent = '';
+      output.hidden = true;
+      placeholder.hidden = chat;
+      sheet.scrollTop = sheet.scrollHeight;
+      const limit = Number(el('length').value);
+      const temperature = Number(el('temperature').value);
+      const generated = [];
+      let windowMoved = false;
+      let reachedEnd = false;
+      el('submit').textContent = '生成中…';
+      el('stop').hidden = false;
+      feedbackText('');
+      const started = performance.now();
+      for (let i = 0; i < limit; i++) {
+        await pauseForPaint();
+        if (stopRequested) break;
+        if (ids.length > config.context_length) windowMoved = true;
+        const next = await predict(ids, temperature);
+        if (next === tokenizer.eosId || (chat && next === endId)) {
+          reachedEnd = true;
+          break;
+        }
+        ids.push(next);
+        generated.push(next);
+        const text = tokenizer.decode(generated);
+        const atBottom = sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop <= 2;
+        output.textContent = text;
+        placeholder.hidden = chat || !!text;
+        output.hidden = !text;
+        if (atBottom) sheet.scrollTop = sheet.scrollHeight;
+      }
+      const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+      el('runtime').textContent = generated.length + ' token · ' + elapsed + ' 秒';
+      el('runtime').hidden = false;
+      el('copy').hidden = !output.textContent;
+      if (chat) {
+        // 裁剪推理用的 token，页面中的早期对话仍可滚动查看。
+        historyIds = ids.concat(endId).slice(-config.context_length);
+        lastQuestion = question;
+        promptBox.value = '';
+        if (!output.textContent) chatLine('（无回复）');
+      } else if (!output.textContent) {
+        placeholder.textContent = stopRequested ? '已停止生成。' : '模型在此处结束了续写。';
+      }
+      let message = stopRequested ? '已停止生成。' : '生成完成。';
+      if (chat && !stopRequested && !reachedEnd) message = '已达到本轮生成上限。';
+      if (chat && windowMoved) message += '模型使用最近 ' + config.context_length + ' 个 token 作为上下文。';
+      feedbackText(message);
+    }
+
+    document.querySelectorAll('.example').forEach(button => {
+      button.addEventListener('click', () => {
+        promptBox.value = button.dataset.prompt;
+        promptBox.setCustomValidity('');
+        promptBox.focus();
+      });
+    });
+    promptBox.addEventListener('input', () => promptBox.setCustomValidity(''));
+    el('temperature').addEventListener('input', event => {
+      customTemperature = true;
+      el('temperature-display').value = Number(event.target.value).toFixed(1);
+    });
+    el('reset-chat').addEventListener('click', () => {
+      resetConversation();
+      promptBox.value = '';
+      promptBox.setCustomValidity('');
+      promptBox.focus();
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!config || generationInProgress || modelSelect.disabled) return;
+      if (!promptBox.value.trim()) {
+        promptBox.setCustomValidity(chatMode() ? '请输入问题。' : '请输入文本开头。');
+        promptBox.reportValidity();
+        return;
+      }
+      generationInProgress = true;
+      stopRequested = false;
+      const previousLineCount = transcript.childElementCount;
+      const previousReply = output.textContent;
+      if (!chatMode()) clearOutput();
+      el('copy').hidden = el('runtime').hidden = true;
+      el('fields').disabled = modelSelect.disabled = true;
+      el('submit').textContent = session ? '生成中…' : '加载中…';
+      placeholder.textContent = chatMode() ? '正在准备回答…' : '正在准备续写…';
+      sheet.setAttribute('aria-busy', 'true');
+      try {
+        await generate();
+      } catch (error) {
+        if (chatMode()) {
+          // 出错的回合不进入模型历史，保留输入供原样重试。
+          while (transcript.childElementCount > previousLineCount) transcript.lastElementChild.remove();
+          output.textContent = previousReply;
+          output.hidden = el('copy').hidden = !previousReply;
+          el('reset-chat').hidden = previousLineCount === 0;
+          placeholder.hidden = previousLineCount > 0;
+        }
+        feedbackText('生成失败：' + error.message, true);
+        placeholder.textContent = '本次生成未完成。';
+      } finally {
+        generationInProgress = false;
+        sheet.setAttribute('aria-busy', 'false');
+        el('fields').disabled = modelSelect.disabled = false;
+        el('submit').textContent = submitLabel();
+        el('stop').hidden = true;
+      }
+    });
+    el('stop').addEventListener('click', () => { stopRequested = true; });
+    el('copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(output.textContent);
+        feedbackText('结果已复制。');
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(output);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        feedbackText('结果已选中，可以使用系统复制命令。');
+      }
+    });
+    modelSelect.addEventListener('change', selectModel);
+    selectModel();
+    // 导出程序将完整模型目录一次性发布；导出成功后刷新即可选择。
+    for (const size of ['s', 'm']) {
+      const option = modelSelect.querySelector(`option[value="sft-multitask-${size}"]`);
+      fetch(modelFile(option.value, 'config.json'), {cache: 'no-cache'})
+        .then(response => response.ok ? response.json() : null)
+        .then(info => {
+          if (info?.stage === 'targeted_sft' && info.model === size.toUpperCase()) {
+            option.hidden = false;
+            option.disabled = false;
+          }
+        })
+        .catch(() => {}); // 暂时取不到专项模型时仍可使用已导出的通用模型。
+    }
+  </script>
+</body>
+</html>

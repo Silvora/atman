@@ -1,0 +1,15 @@
+{
+  "source": "data/raw/pretrain_mini.parquet",
+  "source_sha256": "146dfc88175351516e82c5d3205a3f0928ce6cc9758bb12a30ddff45897e7949",
+  "text_column": "text",
+  "processed_dir": "data/processed/pretrain",
+  "tokenized_dir": "data/tokenized/pretrain",
+  "tokenizer_dir": "outputs/tokenizer",
+  "vocab_size": 8192,
+  "tokenizer_training_bytes": 100000000,
+  "min_frequency": 2,
+  "validation_fraction": 0.01,
+  "test_fraction": 0.01,
+  "max_document_chars": 1000000,
+  "parquet_batch_rows": 64
+}
