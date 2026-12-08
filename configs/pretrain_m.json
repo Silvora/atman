@@ -17,7 +17,7 @@
   "sequence_length": 512,
   "batch_size": 8,
   "gradient_accumulation": 2,
-  "epochs": 3,
+  "epochs": 2,
   "max_steps": null,
   "learning_rate": 0.0003,
   "min_learning_rate": 0.00003,

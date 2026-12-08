@@ -90,7 +90,7 @@ SCENE = re.compile(
 )
 
 
-def xdaily_records(path, blocked, tokenizer, existing, used_answers, needed):
+def xdaily_records(path, blocked, tokenizer, existing, used_answers, needed, *, later_turns=False):
     """按原中文训练集保留对话前缀。每则对话先取一例，再尝试不同轮次。"""
     content = path.read_bytes()
     if hashlib.sha256(content).hexdigest() != XDAILY_SHA256:
@@ -102,7 +102,8 @@ def xdaily_records(path, blocked, tokenizer, existing, used_answers, needed):
         if len(turns) < 2 or X_BAD.search(text):
             continue
         choices = []
-        for end in range(2, min(len(turns), 12) + 1, 2):
+        ends = range(14, len(turns) + 1, 2) if later_turns else range(2, min(len(turns), 12) + 1, 2)
+        for end in ends:
             prefix = turns[:end]
             q, a = prefix[-2:]
             if len(q) < 5 or not 8 <= len(a) <= 160 or len(CJK.findall(a)) < len(a)*.50:
@@ -121,14 +122,17 @@ def xdaily_records(path, blocked, tokenizer, existing, used_answers, needed):
             candidates.append((line_id, choices))
     random.Random(5381).shuffle(candidates)
     result = []
-    for choice_idx in range(6):
+    for choice_idx in range(max((len(choices) for _, choices in candidates), default=0)):
         for line_id, choices in candidates:
             if choice_idx >= len(choices):
                 continue
             turns = choices[choice_idx]
-            key, ans_key = normalized(turns[-2]), normalized(turns[-1])
-            if key in existing or ans_key in used_answers:
-                continue
+            # 旧的定额抽样偏好不同的末问和末答。全量模式保留不同的完整
+            # 对话历史，重复历史由所有来源共享的最终去重处理。
+            if needed is not None:
+                key, ans_key = normalized(turns[-2]), normalized(turns[-1])
+                if key in existing or ans_key in used_answers:
+                    continue
             messages = [{"role": "assistant" if i % 2 else "user", "content": t} for i, t in enumerate(turns)]
             if any(k in blocked for k in user_keys(messages)):
                 continue
@@ -137,23 +141,24 @@ def xdaily_records(path, blocked, tokenizer, existing, used_answers, needed):
                 continue
             result.append(dict(task="日常交流", messages=messages, source="xdailydialog_zh",
                                source_ref=f"zh_train_human.txt:{line_id}:turns:1-{len(turns)}"))
-            existing.add(key)
-            existing.add(normalized(messages[-2]["content"]))
-            used_answers.add(ans_key)
-            if len(result) >= needed:
-                return result
+            if needed is not None:
+                existing.add(key)
+                used_answers.add(ans_key)
+                if len(result) >= needed:
+                    return result
     return result
 
 
-def daily_pairs(messages):
-    if not isinstance(messages, list) or not 2 <= len(messages) <= 32:
+def daily_pairs(messages, *, full_history=False):
+    if not isinstance(messages, list) or len(messages) < 2 or (not full_history and len(messages) > 32):
         return
     for message in messages:
         if message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):
             return
     # 从一段对话中只选择合适的完整前缀，避免把依赖上文的回复拆开。
     previous = []
-    for pos in range(0, min(len(messages) - 1, 8), 2):
+    limit = len(messages) - 1 if full_history else min(len(messages) - 1, 8)
+    for pos in range(0, limit, 2):
         user, assistant = messages[pos:pos+2]
         if user["role"] != "user" or assistant["role"] != "assistant":
             break

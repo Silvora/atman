@@ -65,10 +65,10 @@ def specialized(messages):
     return task, messages
 
 
-def eligible_dialogue(messages):
+def eligible_dialogue(messages, *, full_history=False):
     if not isinstance(messages, list) or len(messages) < 2 or any(m.get("role") not in ("user", "assistant") or m.get("tool_calls") for m in messages):
         return None
-    turns = messages[:6]
+    turns = messages if full_history else messages[:6]
     if len(turns) % 2 or any(m["role"] != ("user", "assistant")[i%2] for i, m in enumerate(turns)):
         return None
     q, a = turns[-2]["content"], turns[-1]["content"]
@@ -87,7 +87,7 @@ def eligible_dialogue(messages):
         return specialized(turns)
     if len(q) < 6:
         return None
-    return natural_candidate(turns)
+    return natural_candidate(turns, full_history=full_history)
 
 
 def _scan_block(args):
@@ -109,7 +109,7 @@ def _scan_block(args):
     return results
 
 
-def _tinybrain_candidates(path):
+def _tinybrain_candidates(path, *, additional_histories=False):
     """仅使用通用 SFT 的训练分区。保留原始行号、来源名和许可标签。"""
     pf = pq.ParquetFile(path)
     row_index = 0
@@ -127,20 +127,29 @@ def _tinybrain_candidates(path):
             if int.from_bytes(digest[:8], "big") < 2**64 * 2 // 100:
                 continue
             messages = [{"role": role, "content": content} for role, content in turns]
-            selected = eligible_dialogue(messages)
-            if not selected:
-                continue
-            task, selected_messages = selected
-            if source == "文学（自制）":
-                # 主要是文言翻译；脚本只取有明示任务、原文和现代汉语完整译文的记录。
-                q, a = selected_messages[-2]["content"], selected_messages[-1]["content"]
-                if not re.search(r"文言|古文|现代汉语", q) or not TRANS.search(q):
+            if additional_histories:
+                # 与旧扫描的单个前缀互补。包含真实原文从开头到本次回答的所有轮次。
+                prefixes = (messages[:end] for end in range(2, len(messages) + 1, 2)
+                            if end != min(len(messages), 6))
+            else:
+                prefixes = (messages,)
+            for prefix in prefixes:
+                selected = eligible_dialogue(prefix, full_history=additional_histories)
+                if not selected:
                     continue
-                if len(CJK.findall(q)) < 20 or not 12 <= len(a) <= 180:
-                    continue
-                task = "翻译"
-            reference = f"{row_index}:{source}:{sample['license']}"
-            yield task, selected_messages, reference
+                task, selected_messages = selected
+                if source == "文学（自制）":
+                    # 主要是文言翻译；只取有明示任务、原文和现代汉语完整译文的记录。
+                    q, a = selected_messages[-2]["content"], selected_messages[-1]["content"]
+                    if not re.search(r"文言|古文|现代汉语", q) or not TRANS.search(q):
+                        continue
+                    if len(CJK.findall(q)) < 20 or not 12 <= len(a) <= 180:
+                        continue
+                    task = "翻译"
+                reference = f"{row_index}:{source}:{sample['license']}"
+                if additional_histories:
+                    reference += f":turns:1-{len(prefix)}"
+                yield task, selected_messages, reference
 
 
 def additional_open_records(train_path, base_rows, blocked, tokenizer, per_task=10000, workers=12,

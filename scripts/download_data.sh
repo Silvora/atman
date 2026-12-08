@@ -9,7 +9,7 @@ fail() {
 
 usage() {
     printf '%s\n' 'bash scripts/download_data.sh          下载 TinyBrain 预训练及配套数据' \
-                   'bash scripts/download_data.sh --sft    下载并校验多任务 SFT 的 6 个公开来源'
+                   'bash scripts/download_data.sh --sft    下载并校验多任务 SFT 公开训练语料及留出文件'
 }
 
 case "$#:${1:-}" in
@@ -40,12 +40,30 @@ else
     CDN=https://cdn.jsdelivr.net/gh
     XDAILY=6e7ecf54c9f169215b4b8c18995c7aac74117127
     CROSSWOZ=df82c9fdff91b9b130f2d6b89110d3870ba6260e
+    MATH23K=b1135a5dddc77bcc30b4e8b021b25c68d6e15dea
+    RISAWOZ=1e2d3be2b25a0540519db1664a172d85ddd62b29
+    CMRC=c0eb1b6ba219847457e6af3180da722bbeb656af
     FILES+=(
         "$RAW/sft_t2t.jsonl|14096018369|b5dab3d590b3b4ae3bfeec891ba0c76b0de5acbec4f4b078dcd3912eb1735c79|$MS/gongjy/minimind_dataset/resolve/74aad49fa4443e7ed640d44bc4e9c7d1fe71ada5/sft_t2t.jsonl|$HF/jingyaogong/minimind_dataset/resolve/312afb4f76391145c6902f765bb51691c09a12f5/sft_t2t.jsonl"
         "$RAW/belle_train_2m_cn.jsonl|1938178724|71f0807082eb991d3ebab0cb67fe06df59841ba7501a452fe4bca051f0967a8b|$MS/AI-ModelScope/train_2M_CN/resolve/8385f175ef3bb809f545ef8de9c1a6ba5f65f983/train_2M_CN.jsonl"
         "$RAW/firefly-train-1.1M.jsonl|1171119212|31866264531f849b3eddd5a8bc51e6e611226425654188ac05c94fd283a658c7|$MS/AI-ModelScope/firefly-train-1.1M/resolve/66e311d6f09ec795b3389ebb439e6536bf73acc6/firefly-train-1.1M.jsonl|$HF/YeungNLP/firefly-train-1.1M/resolve/92947564f0b6bac44c405272df8cd7247937fc2d/firefly-train-1.1M.jsonl"
         "$RAW/xdailydialog_zh_train.txt|5213086|cb34993c5c3eb7a8c6d3e620fba7f54a1677e4151860497e726ac5d4a96b7bf2|$CDN/liuzeming01/XDailyDialog@$XDAILY/data/zh_train_human.txt|$GH/liuzeming01/XDailyDialog/$XDAILY/data/zh_train_human.txt"
         "$RAW/crosswoz_train.zip|13624132|b81f6a0845011bb4593d21dd58e2d76af4dd5d52e300ecc68cb8dee17ccc3cf8|$CDN/thu-coai/CrossWOZ@$CROSSWOZ/data/crosswoz/train.json.zip|$GH/thu-coai/CrossWOZ/$CROSSWOZ/data/crosswoz/train.json.zip"
+        "$RAW/math23k_train.json|8357959|1d39158aa46dbe6a84b06c5e81dc42bf67435ec7acd93f579202fc318b189322|$CDN/SCNU203/Math23k@$MATH23K/math23k_train.json|$GH/SCNU203/Math23k/$MATH23K/math23k_train.json"
+        "$RAW/cluener_public.zip|1054686|6dcc30e233034ecd91675182db690be187e61c5a3b5e96bf9f6b971ba8f132fa|https://storage.googleapis.com/cluebenchmark/tasks/cluener_public.zip?generation=1578639767592697"
+        "$RAW/risawoz_dst.zip|7416644|c149447ec9f9bd12d4f0d7e979161f5a1140c51ae68223451c25c7cad1a0d2cb|$GH/terryqj0107/RiSAWOZ/$RISAWOZ/RiSAWOZ-data/task2-data-DST.zip|$CDN/terryqj0107/RiSAWOZ@$RISAWOZ/RiSAWOZ-data/task2-data-DST.zip"
+        "$RAW/cmrc2018_train.json|7408757|5497aa2f81908e31d6b0e27d99b1f90ab63a8f58fa92fffe5d17cf62eba0c212|$CDN/ymcui/cmrc2018@$CMRC/squad-style-data/cmrc2018_train.json|$GH/ymcui/cmrc2018/$CMRC/squad-style-data/cmrc2018_train.json"
+        "$RAW/xinhua_idioms.json|10319857|1d4b4f454ce1c416d6a1ab2369d6e66c0ff99e04390172eef70790499e21ce19|https://cdn.jsdelivr.net/gh/pwxcoo/chinese-xinhua@fe6d6c2e8baa82187f4c96bbe042e43f96c05666/data/idiom.json|https://raw.githubusercontent.com/pwxcoo/chinese-xinhua/fe6d6c2e8baa82187f4c96bbe042e43f96c05666/data/idiom.json"
+        "$RAW/nlpcc_kbqa.train|4763796|fcda0b875db582abb421e082a9fe5b38928ec9835c89935f770d74fd1dec020f|https://cdn.jsdelivr.net/gh/nanduan/NLPCC-KBQA@67977ca33fa628af67b41ae550aba6de002bedc5/nlpcc2016-2018.kbqa.train|https://raw.githubusercontent.com/nanduan/NLPCC-KBQA/67977ca33fa628af67b41ae550aba6de002bedc5/nlpcc2016-2018.kbqa.train"
+        "$RAW/fcgec_train_filtered.json|14196835|d0a4ce3826935be6d84f6421c1cabb9a93a0792d77c9da48b2543fc6872600dd|https://cdn.jsdelivr.net/gh/xlxwalex/FCGEC@851cfb043e9cca8bc2f866d46987e10b24b1b9d6/data/FCGEC_train_filtered.json|https://raw.githubusercontent.com/xlxwalex/FCGEC/851cfb043e9cca8bc2f866d46987e10b24b1b9d6/data/FCGEC_train_filtered.json"
+        "$RAW/bq_corpus.zip|3026847|e882e6c7d942cdb3060db2cc67a9c51ee94a8ac1b01c2ac070e899ed542a5b74|https://bj.bcebos.com/paddlenlp/datasets/bq_corpus.zip"
+        "$RAW/lcqmc.zip|6990130|ee5f689bebac13da576e033ed9373a33715f927f9916c2612f74231643e225aa|https://bj.bcebos.com/paddlenlp/datasets/lcqmc.zip"
+        "$RAW/cn_statistical_streets.csv|1630789|831dc1c483079cee166717118e57f4b69ef6212c699dbd4bff868b59513ac14b|https://cdn.jsdelivr.net/gh/modood/Administrative-divisions-of-China@c49d495b40ac73eb1a66f6eeae5f8fd10696f035/dist/streets.csv|https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/c49d495b40ac73eb1a66f6eeae5f8fd10696f035/dist/streets.csv"
+        "$RAW/cn_rail_lines.json|659025|712e7adef302f93f6e7f0a05414f10bd82adc4c5eb2be378c8f17325d81005a2|https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261124-112841/lines.json"
+        "$RAW/drcd_train.json|15094666|5e6268091ab98f0bb858f03c77fba85e23b31e49a91638e4f22d0d8ec703f79a|$GH/DRCKnowledgeTeam/DRCD/b944790de5af02c5fbb7cd9cb1473d27d169eebf/DRCD_training.json|$CDN/DRCKnowledgeTeam/DRCD@b944790de5af02c5fbb7cd9cb1473d27d169eebf/DRCD_training.json"
+        "$RAW/msra_ner_bio_train.txt|13904440|62befe1988b0981834f6f9007ffd5de03c33eceab5dd5cd52fa43546b9221c5f|$GH/yaleimeng/NER_corpus_chinese/ddc7c5ada60a348907792495fd997d121d48949c/MSRA/BIO_train.txt|$CDN/yaleimeng/NER_corpus_chinese@ddc7c5ada60a348907792495fd997d121d48949c/MSRA/BIO_train.txt"
+        "$RAW/tableqa_train_questions.jsonl|10195323|5a8d54381174b28d386ff1ae46e6909ecc04cadd1327b33706d9088580a879fd|$GH/ZhuiyiTechnology/TableQA/46aff3e65ff5db1f90a4094a3c4c411f673b3a5c/train/train.json|$CDN/ZhuiyiTechnology/TableQA@46aff3e65ff5db1f90a4094a3c4c411f673b3a5c/train/train.json"
+        "$RAW/tableqa_train_tables.jsonl|37737782|251b8240f8cf1ef5341a44023fabd33c289b4e33ce09690650508f730924de67|$GH/ZhuiyiTechnology/TableQA/46aff3e65ff5db1f90a4094a3c4c411f673b3a5c/train/train.tables.json|https://github.com/ZhuiyiTechnology/TableQA/raw/46aff3e65ff5db1f90a4094a3c4c411f673b3a5c/train/train.tables.json"
     )
 fi
 
@@ -170,3 +188,7 @@ for entry in "${FILES[@]}"; do
     download_file "$relative_path" "$expected_bytes" "$expected_sha" "$url" "$mirror"
 done
 printf '全部 %s 个文件已通过大小与 SHA-256 校验。\n' "${#FILES[@]}"
+
+if [[ $profile == sft ]]; then
+    (cd -- "$PROJECT_ROOT" && python -m src.alignment.coverage_notices --download)
+fi

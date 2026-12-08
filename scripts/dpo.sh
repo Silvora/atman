@@ -6,7 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 usage() {
     cat <<'EOF'
 用法
-  bash scripts/dpo.sh prepare            下载并准备 S/M 共用的偏好数据
+  bash scripts/dpo.sh prepare            下载并准备 S/M 共用的扩充偏好数据
   bash scripts/dpo.sh check [s|m] [0,1]  前向检查，无权重更新
   bash scripts/dpo.sh s|m [0,1]          后台训练，从配置的父权重开始，本阶段从第 0 步计数
   bash scripts/dpo.sh eval [s|m] [0]     评测指定规格的 22 类任务
@@ -18,7 +18,17 @@ EOF
 action=${1:-help}
 case "$action" in
     help|-h|--help) usage; exit 0 ;;
-    prepare) shift; exec python -u -m src.alignment.prepare_dpo "$@" ;;
+    prepare)
+        shift
+        prepare_module=src.alignment.prepare_dpo_expanded
+        # 显式传入自有 JSONL、词表、长度或验证比例时，沿用单来源准备流程。
+        for arg in "$@"; do
+            case "${arg%%=*}" in
+                --input|--tokenizer|--max-seq-len|--validation-ratio) prepare_module=src.alignment.prepare_dpo; break ;;
+            esac
+        done
+        exec python -u -m "$prepare_module" "$@"
+        ;;
     s|m) model=$action; shift ;;
     check|eval)
         shift

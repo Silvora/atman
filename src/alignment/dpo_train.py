@@ -237,10 +237,16 @@ def train(config, device, rank, world_size, dry_run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--data-dir", help="覆盖配置的偏好数据目录，用于同一起点的数据对照")
+    parser.add_argument("--output-dir", help="覆盖配置的检查点输出目录")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cuda")
     parser.add_argument("--dry-run", action="store_true", help="读取数据、校验权重、验证一批前向")
     args = parser.parse_args()
     config = json.loads(project_path(args.config).read_text(encoding="utf-8"))
+    if args.data_dir:
+        config["data_dir"] = args.data_dir
+    if args.output_dir:
+        config["output_dir"] = args.output_dir
     rank, world = int(os.environ.get("RANK", 0)), int(os.environ.get("WORLD_SIZE", 1))
     if args.device == "cuda":
         device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))

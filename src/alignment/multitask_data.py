@@ -24,7 +24,7 @@ BAD_ANSWER = re.compile(
     r"我(?:曾经|亲自|小时候|昨天去|刚刚去)|请提供|我不确定您|^参考答案[:：]"
 )
 END = re.compile(r"""[。？！!?.”’」』）》)\]"']$""")
-# 开放语料的分组仅作为配额和抽检线索。可核验任务另行使用已知标签。
+# 开放语料依据请求内容分组，便于筛选和抽检。可核验任务使用上游标注。
 INTENTS = (
     ("翻译", r"翻译|译成|译为|怎么用英语说"),
     ("摘要与标题", r"摘要|总结|概括|起.{0,3}标题|拟.{0,3}标题"),
@@ -45,7 +45,7 @@ def user_keys(messages):
     return [normalized(m["content"]) for m in messages if m["role"] == "user"]
 
 
-def excluded_prompts(root):
+def excluded_prompts(root, *, include_22_task_suite=True):
     keys = set()
     for name in ("sft_heldout", "eval_tasks", "sft_small"):
         pf = pq.ParquetFile(root / f"data/raw/{name}.parquet")
@@ -60,13 +60,16 @@ def excluded_prompts(root):
                     if int.from_bytes(digest[:8], "big") >= 2**64 * 2 // 100:
                         continue
                 keys.update(user_keys(messages))
-    path = root / "data/eval/multitask_zh.jsonl"
-    for line in path.read_text().splitlines():
-        keys.update(user_keys(json.loads(line)["messages"]))
+    suites = ["multitask_zh.jsonl"]
+    if include_22_task_suite:
+        suites.append("multitask_22_zh.jsonl")
+    for name in suites:
+        for line in (root / "data/eval" / name).read_text(encoding="utf-8").splitlines():
+            keys.update(user_keys(json.loads(line)["messages"]))
     return keys
 
 
-def natural_candidate(messages):
+def natural_candidate(messages, *, full_history=False):
     """仅选有完整历史的前缀；绝不截断正文或用缺失上下文的孤立追问训练。"""
     if not isinstance(messages, list) or len(messages) < 2:
         return None
@@ -74,7 +77,7 @@ def natural_candidate(messages):
     if any(m["role"] not in ("user", "assistant") or m.get("tool_calls") for m in messages):
         return None
     # 从长对话的开头取完整轮次，避开经常指向已滑出上下文的最后一个问题。
-    if len(messages) > 6:
+    if not full_history and len(messages) > 6:
         messages = messages[:4]
     if any(m["role"] != ("user", "assistant")[i % 2] for i, m in enumerate(messages)):
         return None

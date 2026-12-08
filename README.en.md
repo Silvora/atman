@@ -16,5 +16,6 @@ S and M share an 8,192-token vocabulary, a 512-token training window, and the sa
 ## Guides
 
 - [Installation, data preparation, and pretraining](docs/pretraining.en.md)
-- [Instruction tuning, preference optimization, evaluation, and browser inference](docs/sft.en.md)
+- [Instruction tuning, preference optimization, and evaluation](docs/sft.en.md)
 - [Multitask data sources and how to rebuild the dataset](docs/sft_sources.en.md)
+- [Export models and try them in the browser](docs/sft.en.md#browser-chat)

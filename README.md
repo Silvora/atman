@@ -16,5 +16,6 @@ S 和 M 共用 8,192 词元的词表和 512 token 的训练窗口，训练流程
 ## 使用指南
 
 - [安装、数据准备与预训练](docs/pretraining.md)
-- [指令微调、偏好优化、评测与网页推理](docs/sft.md)
+- [指令微调、偏好优化与评测](docs/sft.md)
 - [专项语料来源与重建](docs/sft_sources.md)
+- [导出模型与浏览器试用](docs/sft.md#浏览器对话)

@@ -59,11 +59,18 @@ def main():
                 parser.error(f"找不到通用 SFT 缓存 {directory}，请先运行 bash scripts/sft.sh prepare")
             manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
             verify_cache(directory, manifest)
-            if args.prepare_only:
-                from .targeted_data import load_targeted
-                windows = load_targeted(ROOT / config["target_source"], ROOT / config["tokenizer"],
-                                        manifest["max_seq_len"])
-                print(f"专项样本 {len(windows):,}", flush=True)
+            from .targeted_data import load_targeted
+            from .targeted_training import training_steps
+            parent = ROOT / config["parent_checkpoint"]
+            width = manifest["max_seq_len"]
+            if parent.is_file():
+                parent_state = torch.load(parent, weights_only=True, map_location="cpu", mmap=True)
+                width = parent_state["model_config"]["max_seq_len"]
+                del parent_state
+            windows = load_targeted(ROOT / config["target_source"], ROOT / config["tokenizer"], width,
+                                    directory.parent / "sft_targeted", verify=True)
+            print(f"专项样本 {len(windows):,} | 总更新步数 {training_steps(config, len(windows)):,}", flush=True)
+            del windows
         else:
             source = config.get("validation_source")
             manifest = prepare_data(ROOT / config["train_source"], ROOT / source if source else None,

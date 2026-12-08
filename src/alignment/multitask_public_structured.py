@@ -56,6 +56,41 @@ def original_turns(source, row):
     return [{"role":"user","content":q},{"role":"assistant","content":a}]
 
 
+def labeled_classifications(path):
+    """逐行检查全部 Firefly 分类原题，要求金标出现在题中给定的选项里。"""
+    kinds = {"SentimentAnalyze", "TextMatching", "NLI"}
+    options = re.compile(r"^选项[:：]\s*([^\n]+)$", re.MULTILINE)
+    with path.open("rb") as stream:
+        while True:
+            offset = stream.tell()
+            line = stream.readline()
+            if not line:
+                break
+            row = json.loads(line)
+            if row["kind"] not in kinds:
+                continue
+            answer = row["target"].strip().removeprefix("答案：").strip()
+            prompt = row["input"].strip()
+            if len(prompt) > 1000 or BASIC_BAD.search(prompt):
+                continue
+            choices = options.search(prompt)
+            instruction = prompt
+            if choices:
+                allowed = re.split(r"[，,、/\s]+", choices[1].strip("。"))
+            elif row["kind"] == "TextMatching" and answer in ("相同", "不相同") and "相同" in prompt:
+                allowed = ["相同", "不相同"]
+                instruction += "\n选项：相同，不相同"
+            else:
+                continue
+            if answer in allowed:
+                yield {
+                    "source": "firefly_classification", "source_ref": str(offset), "task": "信息分类",
+                    "original_prompt": prompt,
+                    "messages": [{"role": "user", "content": instruction + "\n只输出所选标签。"},
+                                 {"role": "assistant", "content": answer}],
+                }
+
+
 def category(turns, kind):
     q, a = turns[-2]["content"], turns[-1]["content"]
     if not q or not a or len(q) > 1400 or len(a) > 530 or not CHINESE.search(q):

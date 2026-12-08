@@ -1,6 +1,6 @@
 # 从语料训练基座模型
 
-中文 · [English](pretraining.en.md)
+中文 · [English](pretraining.en.md) · [项目首页](../README.md)
 
 Atman 用因果语言建模训练 S 和 M。模型读取一段文本，逐位置预测下一个 token。两种规格共用分词器和编码语料，从各自的随机初始权重开始训练。下文命令均在仓库根目录执行。
 

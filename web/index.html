@@ -60,6 +60,8 @@
     .copy { font-size: .81rem; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; }
     .model-picker { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
     .model-picker select { border: 1px solid #a4b6a9; border-radius: 5px; background: var(--paper); padding: 5px 8px; }
+    .model-load { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -12px 0 22px; color: var(--muted); font-size: .85rem; }
+    #load-progress { width: 8rem; accent-color: var(--green); }
     #stop { margin-left: 12px; }
     .sheet { background: repeating-linear-gradient(transparent 0, transparent calc(2.2rem - 1px), #dce4d9 calc(2.2rem - 1px), #dce4d9 2.2rem);
              height: clamp(205px, 40vh, 24rem); flex: none; overflow-y: auto;
@@ -88,16 +90,18 @@
     <span class="brand" lang="en">Atman</span>
     <div class="model-picker">
       <label for="model-select">模型</label>
-      <select id="model-select">
-        <optgroup label="指令微调 · 对话">
-          <option value="sft-m" selected>Atman M · 通用 SFT</option>
-          <option value="sft-multitask-m" hidden disabled>Atman M · 多任务专项 SFT</option>
-          <option value="sft-s">Atman S · 通用 SFT</option>
-          <option value="sft-multitask-s" hidden disabled>Atman S · 多任务专项 SFT</option>
+      <select id="model-select" disabled>
+        <optgroup label="专项 SFT · 对话">
+          <option value="sft-multitask-m">M · 本轮专项 SFT</option>
+          <option value="sft-multitask-s">S · 本轮专项 SFT</option>
         </optgroup>
-        <optgroup label="预训练 · 文本续写">
-          <option value="s">Atman S · 基座</option>
-          <option value="m">Atman M · 基座</option>
+        <optgroup label="通用 SFT · 对话">
+          <option value="sft-m">M · 通用 SFT</option>
+          <option value="sft-s">S · 通用 SFT</option>
+        </optgroup>
+        <optgroup label="预训练基座 · 文本续写">
+          <option value="m">M · 预训练基座</option>
+          <option value="s">S · 预训练基座</option>
         </optgroup>
       </select>
       <p id="model-status" role="status">正在读取模型信息…</p>
@@ -106,6 +110,11 @@
   <main class="wrap">
     <h1>模型对话</h1>
     <p class="intro">向模型提问，或接着上一轮回答追问。</p>
+    <div class="model-load">
+      <button type="button" class="copy" id="load-model" disabled>加载模型</button>
+      <progress id="load-progress" aria-label="权重读取进度" hidden></progress>
+      <span id="load-details" role="status"></span>
+    </div>
     <div class="desk">
       <form class="compose" id="compose">
         <fieldset id="fields">
@@ -254,7 +263,7 @@
     const examples = {
       chat: [
         ['概念解释', '请用一句话解释什么是人工智能。'],
-        ['信息提取', '会议定在周三下午三点。只写星期几。'],
+        ['号码提取', '寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。'],
         ['多轮记忆', '我的取件码是 4832，请先记住。']
       ],
       base: [
@@ -316,63 +325,160 @@
       return new URL('./models/' + size + '/' + file, document.baseURI).href;
     }
 
-    // 更换模型先释放旧会话。模型文件按需加载，选择尚未导出的模型不会借用旧权重。
+    const available = new Map();
+    const loadButton = el('load-model');
+    const progress = el('load-progress');
+    const details = el('load-details');
+    const mib = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+    const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
+
+    // 只探测小配置。权重留到点击加载或首次发送时读取。
+    async function discoverModels() {
+      const options = Array.from(modelSelect.options);
+      await Promise.all(options.map(async option => {
+        try {
+          const response = await fetch(modelFile(option.value, 'config.json'), {cache: 'no-cache'});
+          if (!response.ok) return;
+          const info = await response.json();
+          const stage = option.value.includes('multitask') ? 'targeted_sft' :
+                        option.value.startsWith('sft-') ? 'sft' : 'pretrain';
+          const size = option.value.split('-').includes('m') ? 'M' : 'S';
+          if ((info.stage ?? 'pretrain') === stage && info.model === size &&
+              Number.isSafeInteger(info.step) && info.step > 0 &&
+              Number.isSafeInteger(info.context_length) && info.context_length > 0) {
+            available.set(option.value, info);
+          }
+        } catch { /* 未完成导出的目录可能只返回静态服务器的 404 页面。 */ }
+      }));
+      for (const option of options) {
+        if (!available.has(option.value)) option.remove();
+      }
+      for (const group of modelSelect.querySelectorAll('optgroup')) {
+        if (!group.childElementCount) group.remove();
+      }
+      if (!modelSelect.options.length) {
+        el('model-status').textContent = '未找到可用模型';
+        details.textContent = '请确认当前静态服务目录内有 models/ 和已导出的模型。';
+        return;
+      }
+      modelSelect.selectedIndex = 0;
+      await selectModel();
+    }
+
     async function selectModel() {
-      modelSelect.disabled = true;
-      el('submit').disabled = true;
-      const size = modelSelect.value;
-      const name = modelSelect.selectedOptions[0].textContent;
-      const status = el('model-status');
-      status.textContent = '正在读取 ' + name + ' 模型信息…';
-      // 切换模型后可直接重发上一道题，每个模型独立开始一场对话。
-      if (!promptBox.value.trim()) promptBox.value = lastQuestion;
-      promptBox.setCustomValidity('');
-      updateMode();
-      resetConversation();
-      config = tokenizer = null;
+      modelSelect.disabled = loadButton.disabled = el('submit').disabled = true;
       try {
         if (session) {
-          const oldSession = session;
+          await session.release();
           session = null;
-          await oldSession.release();
         }
-        const response = await fetch(modelFile(size, 'config.json'), {cache: 'no-cache'});
-        if (response.status === 404) throw new Error(name + ' 尚未导出。导出后刷新页面即可使用。');
-        if (!response.ok) throw new Error('读取模型配置失败（HTTP ' + response.status + '）。');
-        const info = await response.json();
-        if (!Number.isSafeInteger(info.context_length) || info.context_length < 1) {
-          throw new Error('模型配置缺少有效的上下文长度。');
-        }
-        config = info;
-        status.textContent = '浏览器 CPU · 上下文 ' + config.context_length + ' token';
-        el('submit').disabled = false;
+        config = available.get(modelSelect.value);
+        tokenizer = null;
+        if (!promptBox.value.trim()) promptBox.value = lastQuestion;
+        promptBox.setCustomValidity('');
+        updateMode();
+        resetConversation();
+        el('model-status').textContent = '第 ' + config.step.toLocaleString() + ' 步 · 上下文 ' +
+                                        config.context_length + ' token · 浏览器 CPU';
+        details.textContent = '首次发送时自动加载，也可提前加载。';
+        loadButton.textContent = '加载模型';
+        loadButton.disabled = el('submit').disabled = false;
       } catch (error) {
-        status.textContent = name + ' 暂不可用';
+        config = null;
         feedbackText(error.message, true);
       } finally {
         modelSelect.disabled = false;
       }
     }
 
+    // 文件路径相同时用检查点指纹区分导出版本，避免命中上一轮训练的缓存。
+    function assetURL(size, file, digest) {
+      const url = new URL(modelFile(size, file));
+      if (digest) url.searchParams.set('v', digest);
+      return url.href;
+    }
+
+    function readWeights(url) {
+      return new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open('GET', url);
+        request.responseType = 'arraybuffer';
+        request.onprogress = event => {
+          let amount = mib(event.loaded);
+          if (event.lengthComputable && event.total > 0) {
+            progress.max = event.total;
+            progress.value = event.loaded;
+            amount += ' / ' + mib(event.total);
+          }
+          details.textContent = '正在读取权重 · ' + amount;
+        };
+        request.onload = () => {
+          if (request.status === 200 && request.response?.byteLength) resolve(request.response);
+          else reject(new Error('读取模型权重失败（HTTP ' + request.status + '）。'));
+        };
+        request.onerror = () => reject(new Error('读取模型权重失败，请检查连接后重试。'));
+        request.send();
+      });
+    }
+
     async function loadModel(size) {
       if (session) return;
-      const name = modelSelect.selectedOptions[0].textContent;
-      feedbackText('正在加载 ' + name + ' 权重和分词器，首次加载需要一些时间…');
-      if (!runtime) {
-        const ort = await import('./vendor/ort.wasm.min.mjs');
-        runtime = ort.default ?? ort;
-        runtime.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
-        runtime.env.wasm.numThreads = 1;
-        runtime.env.wasm.proxy = false;
+      loadButton.disabled = true;
+      loadButton.textContent = '加载中…';
+      progress.removeAttribute('value');
+      progress.hidden = false;
+      details.textContent = '正在读取权重与分词器…';
+      try {
+        const started = performance.now();
+        const [ort, vocab] = await Promise.all([
+          import('./vendor/ort.wasm.min.mjs'),
+          fetch(assetURL(size, 'tokenizer.json', config.tokenizer_sha256)).then(response => {
+            if (!response.ok) throw new Error('读取分词器失败（HTTP ' + response.status + '）。');
+            return response.json();
+          })
+        ]);
+        const bytes = await readWeights(assetURL(size, 'model.onnx', config.checkpoint_sha256));
+        const readTime = performance.now() - started;
+        const initStart = performance.now();
+        details.textContent = '已读取 ' + mib(bytes.byteLength) + ' · 正在初始化 CPU 推理…';
+        progress.removeAttribute('value');
+        await pauseForPaint();
+        if (!runtime) {
+          runtime = ort.default ?? ort;
+          runtime.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
+          runtime.env.wasm.numThreads = 1;
+          runtime.env.wasm.proxy = false;
+        }
+        tokenizer = new AtmanTokenizer(vocab);
+        if (chatMode() && ['<|bos|>', '<|user|>', '<|assistant|>', '<|end|>', '<|eos|>'].some(tag => !tokenizer.special.has(tag))) {
+          throw new Error('SFT 词表缺少对话标记。');
+        }
+        session = await runtime.InferenceSession.create(new Uint8Array(bytes), {executionProviders: ['wasm']});
+        details.textContent = '权重 ' + mib(bytes.byteLength) + ' · 读取 ' + seconds(readTime) +
+                              ' · 初始化 ' + seconds(performance.now() - initStart);
+        loadButton.textContent = '已加载';
+      } catch (error) {
+        tokenizer = null;
+        details.textContent = error.message;
+        loadButton.textContent = '重新加载';
+        loadButton.disabled = false;
+        throw error;
+      } finally {
+        progress.hidden = true;
       }
-      const response = await fetch(modelFile(size, 'tokenizer.json'));
-      if (!response.ok) throw new Error('找不到 ' + name + ' 分词器。');
-      tokenizer = new AtmanTokenizer(await response.json());
-      if (chatMode() && ['<|bos|>', '<|user|>', '<|assistant|>', '<|end|>', '<|eos|>'].some(tag => !tokenizer.special.has(tag))) {
-        throw new Error('SFT 词表缺少对话标记。');
-      }
-      session = await runtime.InferenceSession.create(modelFile(size, 'model.onnx'), {executionProviders: ['wasm']});
     }
+
+    loadButton.addEventListener('click', async () => {
+      feedbackText('');
+      modelSelect.disabled = el('submit').disabled = true;
+      try {
+        await loadModel(modelSelect.value);
+      } catch (error) {
+        feedbackText(error.message, true);
+      } finally {
+        modelSelect.disabled = el('submit').disabled = false;
+      }
+    });
 
     function sample(logits, temperature) {
       let best = 0;
@@ -544,20 +650,7 @@
       }
     });
     modelSelect.addEventListener('change', selectModel);
-    selectModel();
-    // 导出程序将完整模型目录一次性发布；导出成功后刷新即可选择。
-    for (const size of ['s', 'm']) {
-      const option = modelSelect.querySelector(`option[value="sft-multitask-${size}"]`);
-      fetch(modelFile(option.value, 'config.json'), {cache: 'no-cache'})
-        .then(response => response.ok ? response.json() : null)
-        .then(info => {
-          if (info?.stage === 'targeted_sft' && info.model === size.toUpperCase()) {
-            option.hidden = false;
-            option.disabled = false;
-          }
-        })
-        .catch(() => {}); // 暂时取不到专项模型时仍可使用已导出的通用模型。
-    }
+    discoverModels();
   </script>
 </body>
 </html>

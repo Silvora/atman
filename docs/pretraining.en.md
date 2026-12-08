@@ -1,6 +1,6 @@
 # Pretrain a base model
 
-[中文](pretraining.md) · English
+[中文](pretraining.md) · English · [Project home](../README.en.md)
 
 Atman trains S and M from random weights by predicting the next token at each position. Both sizes use the same tokenizer and encoded corpus. Run the commands below from the repository root.
 

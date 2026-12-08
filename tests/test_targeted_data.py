@@ -1,16 +1,19 @@
 """检查专项样本的最后一轮监督和长回答的窗口边界。"""
 
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
 import unittest
 
 import pyarrow as pa
+import numpy as np
 import pyarrow.parquet as pq
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.alignment.targeted_data import load_targeted
+from src.alignment.targeted_training import training_steps
 from src.pretraining.data import SPECIAL_TOKENS
 
 
@@ -56,6 +59,32 @@ class TargetedDataTests(unittest.TestCase):
                 self.write([valid, invalid])
                 with self.assertRaisesRegex(ValueError, "第 2 条"):
                     load_targeted(self.source, self.tokenizer, 32)
+
+    def test_memmap_concurrent_reuse_and_fingerprint(self):
+        self.write([[("user", "one"), ("assistant", "old")]])
+        cache = self.source.parent / "target-cache"
+        def open_cache(width):
+            return load_targeted(self.source, self.tokenizer, width, cache, verify=True)
+        with ThreadPoolExecutor(2) as executor:
+            first, second = executor.map(open_cache, [32, 32])
+        self.assertIsInstance(first.tokens, np.memmap)
+        self.assertEqual(first.tokens.filename, second.tokens.filename)
+        self.assertEqual(first[-1][1].tolist(), second[:1][0][1].tolist())
+        self.assertNotEqual(first.tokens.filename, open_cache(24).tokens.filename)
+        self.write([[("user", "two"), ("assistant", "new")]])
+        changed = open_cache(32)
+        self.assertNotEqual(first.tokens.filename, changed.tokens.filename)
+        self.assertEqual(first[0][1][-2].item(), self.ids["old"])
+        self.assertEqual(changed[0][1][-2].item(), self.ids["new"])
+
+    def test_passes_and_legacy_steps(self):
+        config = {"target_every": 2, "global_batch_size": 16, "target_passes": 1}
+        self.assertEqual(training_steps(config, 17), 4)
+        self.assertEqual(training_steps(dict(config, target_passes=2), 17), 6)
+        with self.assertRaises(ValueError):
+            training_steps(dict(config, steps=10), 17)
+        del config["target_passes"]
+        self.assertEqual(training_steps(dict(config, steps=10), 17), 10)
 
 
 if __name__ == "__main__":

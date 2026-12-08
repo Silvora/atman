@@ -1,159 +1,174 @@
-"""将公开训练集中的原始指令与回答去重、编码校验并原子写入专项语料。"""
-from collections import Counter
+"""从已登记的公开训练来源构建全量专项 Parquet，并记录各类实际通过的条数。"""
+import argparse
+from collections import Counter, defaultdict
 import hashlib
-from itertools import chain, islice
+from itertools import islice
 import json
 from pathlib import Path
 import tempfile
 
-import numpy as np
+from filelock import FileLock
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from . import coverage_general, coverage_lookup, coverage_notices, coverage_writing
 from .data import load_sft_tokenizer
-from .multitask_data import ROOT, SEED, excluded_prompts, natural_candidate, user_keys
+from .multitask_data import ROOT, excluded_prompts, normalized, user_keys
 
-PER_TASK = 10_000
 CATEGORIES = {
     "号码提取", "字段提取", "JSON结构化", "多轮记忆", "顺序读取", "基础算术", "信息更新与实体辨别",
     "通知写作", "礼貌改写", "信息摘要", "多轮修改", "信息分类", "日常交流", "翻译", "摘要与标题",
     "改写润色", "写作与表达", "实用建议", "知识解释", "阅读理解", "多轮交流", "其他中文问答",
 }
-PUBLIC_SOURCES = {"minimind", "minimind_daily", "belle", "belle_train_2m_cn", "firefly",
-                  "tinybrain_sft_train", "xdailydialog_zh", "crosswoz"}
-
-
-def seed_rows(train):
-    """从上游对话的本地清洗文件恢复已核对的原文，索引只保存来源偏移和任务名。"""
-    with open(train, "rb") as source, (ROOT / "data/curated/minimind_train_offsets.jsonl").open() as index:
-        for line in index:
-            offset, task = json.loads(line)
-            source.seek(offset)
-            selected = natural_candidate(json.loads(source.readline())["messages"])
-            if selected is None or selected[0] != task:
-                raise ValueError(f"MiniMind 训练源与原始索引不匹配，字节偏移 {offset}")
-            yield {"task": task, "source": "minimind", "source_ref": str(offset), "messages": selected[1]}
-
-
-
-def merge_sources(seed, sources, tokenizer, blocked, per_task):
-    """同一用户历史最多用一次，完整的对话和训练结束标记须装进上下文。"""
-    categories = CATEGORIES
-    rows, lengths, context_lengths, seen = [], [], [], set()
-    counts = Counter()
-
-    for is_seed, records in chain([(True, seed)], ((False, pool) for pool in sources)):
-        stream = iter(records)
-        while chunk := list(islice(stream, 256)):
-            texts, accepted = [], []
-            for record in chunk:
-                task = record["task"]
-                if record["source"] not in PUBLIC_SOURCES:
-                    raise ValueError(f"预期公开数据来源，收到 {record['source']}")
-                if task not in categories:
-                    raise ValueError(f"未知任务 {task}")
-                if counts[task] >= per_task:
-                    continue
-                messages = record["messages"]
-                keys = tuple(user_keys(messages))
-                if not keys or not all(keys) or keys in seen or any(key in blocked for key in keys):
-                    if is_seed:
-                        raise ValueError("基础集有重复题或与留出集重合")
-                    continue
-                if (len(messages) < 2 or messages[-2]["role"] != "user" or messages[-1]["role"] != "assistant"
-                        or any(m["role"] not in {"system", "assistant", "user"} or not m["content"].strip()
-                               for m in messages)):
-                    raise ValueError(f"对话字段有误 {record['source_ref']}")
-                texts.extend(m["content"] for m in messages)
-                accepted.append((record, keys))
-            if not texts:
-                continue
-            encodings = iter(tokenizer.encode_batch(texts, add_special_tokens=False))
-            for record, keys in accepted:
-                messages, task = record["messages"], record["task"]
-                token_lengths = [len(next(encodings).ids) for _ in messages]
-                context = 1 + 2 * len(messages) + sum(token_lengths)
-                if keys in seen or counts[task] >= per_task or context > 512:
-                    if is_seed:
-                        raise ValueError("基础训练对话校验失败")
-                    continue
-                seen.add(keys)
-                counts[task] += 1
-                row = {k: record[k] for k in ("messages", "task", "source", "source_ref")}
-                if row["source"] == "belle":
-                    row["source"] = "belle_train_2m_cn"
-                rows.append(row)
-                lengths.append(token_lengths[-1])
-                context_lengths.append(context)
-    return rows, counts, lengths, context_lengths
+CONTEXT_LIMIT = 512
+SCHEMA = pa.schema([
+    ("messages", pa.list_(pa.struct([("role", pa.string()), ("content", pa.string())]))),
+    ("task", pa.string()), ("source", pa.string()), ("source_ref", pa.string()),
+])
+TOKENIZER_PATH = ROOT / "outputs/tokenizer/tokenizer.json"
 
 
 def read_rows(path):
-    for batch in pq.ParquetFile(path).iter_batches(batch_size=1024):
-        yield from batch.to_pylist()
+    with pq.ParquetFile(path) as parquet:
+        for batch in parquet.iter_batches(batch_size=1024):
+            yield from batch.to_pylist()
 
 
-def publish(seed, sources, output, per_task, tokenizer, blocked):
-    rows, counts, lengths, contexts = merge_sources(seed, sources, tokenizer, blocked, per_task)
-    # 稳定混排，分阶段取得候选与从原始文件一次性重建具有相同的成品顺序。
-    def order(row):
-        identity = json.dumps([row["source"], row["source_ref"], row["task"], row["messages"]],
-                              ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(identity.encode()).digest()
+def history_digest(messages):
+    # 分隔符经 normalized 处理后不会出现在单条用户消息中。保存定长指纹以控制内存。
+    keys = user_keys(messages)
+    if not keys or not all(keys):
+        return None, keys
+    return hashlib.sha256("\x1f".join(keys).encode("utf-8")).digest(), keys
 
-    rows.sort(key=order)
-    summary = {
-        "seed": SEED, "rows": len(rows), "per_task_target": per_task,
-        "counts": dict(sorted(counts.items())), "sources": dict(sorted(Counter(r["source"] for r in rows).items())),
-        "seed_rows": len(seed), "context_limit": 512, "max_context_tokens": max(contexts),
-        "excluded_user_prompts": len(blocked), "answer_tokens_le_128": sum(n <= 128 for n in lengths),
-        "answer_tokens_percentiles": dict(zip(("p25", "p50", "p75", "p95"), map(int, np.percentile(lengths, [25,50,75,95])))),
-        "max_answer_tokens": max(lengths),
-        "tokenizer_sha256": hashlib.sha256((ROOT / "outputs/tokenizer/tokenizer.json").read_bytes()).hexdigest(),
-        "source_note": "采用公开项目发布的任务和回答，按任务类型自动筛选和去重；类别标签及参考答案未逐条人工审核。",
-    }
-    schema = pa.Table.from_pylist(rows[:1]).schema.with_metadata(
-        {b"multitask_manifest": json.dumps(summary, ensure_ascii=False).encode()})
+
+def qualified_rows(records, tokenizer, blocked, seen, reasons):
+    """先检查评测隔离，再验证完整序列长度；只有真正入选才占用去重键。"""
+    stream = iter(records)
+    while batch := list(islice(stream, 512)):
+        pending, texts = [], []
+        for record in batch:
+            reasons["candidates"] += 1
+            task, messages = record["task"], record["messages"]
+            if task not in CATEGORIES or not record["source"] or not record["source_ref"]:
+                raise ValueError(f"不完整的专项来源或任务：{task}, {record['source_ref']}")
+            if (len(messages) < 2 or [m["role"] for m in messages[-2:]] != ["user", "assistant"]
+                    or any(m["role"] not in {"assistant", "user", "system"} or not m["content"].strip()
+                           for m in messages)):
+                reasons["invalid_messages"] += 1
+                continue
+            key, keys = history_digest(messages)
+            if key is None:
+                reasons["empty_normalized_prompt"] += 1
+                continue
+            original = record.get("original_prompt")
+            if (any(k in blocked for k in keys)
+                    or (original and normalized(original) in blocked)
+                    or any(normalized(q) in blocked for q in record.get("original_history", ()))):
+                reasons["heldout_prompt"] += 1
+                continue
+            if key in seen:
+                reasons["duplicate_history"] += 1
+                continue
+            pending.append((key, record))
+            texts.extend(m["content"] for m in messages)
+        if not texts:
+            continue
+        encodings = iter(tokenizer.encode_batch(texts, add_special_tokens=False))
+        for key, record in pending:
+            lengths = [len(next(encodings).ids) for _ in record["messages"]]
+            context = 1 + 2 * len(lengths) + sum(lengths)
+            if context > CONTEXT_LIMIT:
+                reasons["over_context"] += 1
+                continue
+            if key in seen:
+                reasons["duplicate_history"] += 1
+                continue
+            seen.add(key)
+            reasons["accepted"] += 1
+            yield {k: record[k] for k in SCHEMA.names}, context, lengths[-1]
+
+
+def annotated_sources(raw):
+    from .multitask_public_structured import labeled_classifications
+    from .public_extraction import cmrc_rows, rows as cluener
+    from .public_lookup import rows as lookup_rows
+    from .public_math import rows as math_rows
+    from .public_memory import rows as memory_rows
+
+    yield cluener(raw / "cluener_public.zip")
+    yield cmrc_rows(raw / "cmrc2018_train.json")
+    yield math_rows(raw / "math23k_train.json")
+    yield memory_rows(raw / "risawoz_dst.zip")
+    yield lookup_rows(raw / "crosswoz_train.zip")
+    yield labeled_classifications(raw / "firefly-train-1.1M.jsonl")
+    yield coverage_writing.rows(raw)
+    yield coverage_lookup.rows(raw)
+    yield coverage_notices.rows(raw)
+    yield coverage_general.daily_dialogues(raw / "xdailydialog_zh_train.txt")
+    yield coverage_general.drcd_rows(raw / "drcd_train.json")
+    yield coverage_general.kbqa_rows(raw / "nlpcc_kbqa.train")
+    yield coverage_general.dictionary_rows(raw / "xinhua_idioms.json")
+    yield coverage_general.instruction_rows(raw)
+
+
+def publish(sources, output, tokenizer, blocked):
+    counts, reasons, answers = Counter(), Counter(), Counter()
+    by_source = defaultdict(Counter)
+    max_context, seen, buffer = 0, set(), []
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-        path = Path(tmp) / "expanded.parquet"
-        with pq.ParquetWriter(path, schema, compression="zstd") as writer:
-            for i in range(0, len(rows), 4096):
-                writer.write_table(pa.Table.from_pylist(rows[i:i+4096], schema=schema))
+    with FileLock(str(output) + ".lock"), tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        path = Path(tmp) / "dataset.parquet"
+        with pq.ParquetWriter(path, SCHEMA, compression="zstd", store_schema=False) as writer:
+            for index, pool in enumerate(sources, 1):
+                for row, context, answer_length in qualified_rows(pool, tokenizer, blocked, seen, reasons):
+                    counts[row["task"]] += 1
+                    by_source[row["source"]][row["task"]] += 1
+                    answers[answer_length] += 1
+                    max_context = max(max_context, context)
+                    buffer.append(row)
+                    if len(buffer) == 4096:
+                        writer.write_table(pa.Table.from_pylist(buffer, schema=SCHEMA))
+                        buffer.clear()
+                print(f"已完成候选流 {index}，累计检查 {reasons['candidates']:,} 条，入选 {len(seen):,} 条", flush=True)
+            if buffer:
+                writer.write_table(pa.Table.from_pylist(buffer, schema=SCHEMA))
+            if CATEGORIES - counts.keys():
+                raise ValueError(f"缺少专项任务：{sorted(CATEGORIES - counts.keys())}")
+            manifest = {
+                "rows": counts.total(), "selection": "all_eligible", "per_task_limit": None,
+                "counts": dict(sorted(counts.items())),
+                "sources": {s: c.total() for s, c in sorted(by_source.items())},
+                "source_task_counts": {s: dict(sorted(c.items())) for s, c in sorted(by_source.items())},
+                "filter_counts": dict(reasons), "context_limit": CONTEXT_LIMIT,
+                "excluded_user_prompts": len(blocked), "max_context_tokens": max_context,
+                "max_answer_tokens": max(answers), "answer_token_length_counts": dict(sorted(answers.items())),
+                "tokenizer_sha256": hashlib.sha256(TOKENIZER_PATH.read_bytes()).hexdigest(),
+            }
+            writer.add_key_value_metadata({"multitask_manifest": json.dumps(manifest, ensure_ascii=False)})
         path.replace(output)
-    print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
-    return summary
+    print(json.dumps({"output": str(output), "rows": counts.total(), "counts": dict(sorted(counts.items())),
+                      "filter_counts": dict(reasons)}, ensure_ascii=False, indent=2), flush=True)
+    return manifest
 
 
 def main():
-    import argparse
-    from filelock import FileLock
-    from .multitask_context import extract as crosswoz_records
-    from .multitask_daily import additional_daily_records
-    from .multitask_open import additional_open_records
-    from .multitask_public_structured import read_public_tasks
-    from .multitask_supplement import BELLE_SOURCE, belle_candidates
+    from .full_candidates import legacy_pools
+    from itertools import chain
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--train", type=Path, default=ROOT / "data/processed/minimind/train.jsonl")
-    parser.add_argument("--output", type=Path, default=ROOT / "data/raw/sft_multitask_zh.parquet")
+    parser.add_argument("--base-parquet", type=Path, help="兼容旧命令；全量构建仍须读取原始训练来源")
+    parser.add_argument("--output", type=Path, default=ROOT / "data/raw/sft_multitask_full_zh.parquet")
     args = parser.parse_args()
-    tokenizer, _ = load_sft_tokenizer(ROOT / "outputs/tokenizer/tokenizer.json")
-    blocked = excluded_prompts(ROOT)
-    seed = list(seed_rows(args.train))
-    paths = {"minimind": args.train, "belle": BELLE_SOURCE, "firefly": ROOT / "data/raw/firefly-train-1.1M.jsonl"}
-
-    def pools():
-        yield read_public_tasks(paths, blocked, tokenizer, quota=10200)
-        yield additional_daily_records(args.train, [], blocked, tokenizer, per_task=10500)
-        yield additional_open_records(args.train, seed, blocked, tokenizer, per_task=10100)
-        yield belle_candidates(BELLE_SOURCE, blocked, tokenizer, limit=10800)
-        yield crosswoz_records(ROOT / "data/raw/crosswoz_train.zip", tokenizer, blocked)
-
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(args.output) + ".lock"):
-        publish(seed, pools(), args.output, PER_TASK, tokenizer, blocked)
+    if args.base_parquet:
+        if args.base_parquet.resolve() == args.output.resolve():
+            parser.error("旧 Parquet 和全量输出不能指向同一文件")
+        print("全量构建将扫描原始数据，旧专项 Parquet 不能提供当时跳过的样本。", flush=True)
+    raw = ROOT / "data/raw"
+    tokenizer, _ = load_sft_tokenizer(TOKENIZER_PATH)
+    publish(chain(annotated_sources(raw), legacy_pools(raw, args.train)), args.output, tokenizer, excluded_prompts(ROOT))
 
 
 if __name__ == "__main__":

@@ -64,6 +64,7 @@ class SFTDataTests(unittest.TestCase):
         general.update(base_checkpoint=str(base), tokenizer=str(self.tokenizer), epochs=1, batch_size=1,
                        data_dir=str(self.cache), max_seq_len=16, output_dir=str(self.root / "general"))
         target = json.loads((configs / "sft_multitask_s.json").read_text())
+        target.pop("target_passes", None)  # 旧 steps 配置仍可从通用权重启动。
         target.update(parent_checkpoint=str(self.root / "general/best.pt"), tokenizer=str(self.tokenizer),
                       data_dir=str(self.cache), target_source=str(source), steps=1, global_batch_size=1,
                       target_every=1, output_dir=str(self.root / "target"))

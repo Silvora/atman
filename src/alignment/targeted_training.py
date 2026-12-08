@@ -16,7 +16,7 @@ from .training import _evaluate, _save_best_from_latest, _update, make_sft_optim
 
 
 def _validate(config):
-    for name in ("steps", "target_every", "global_batch_size", "batch_size", "log_interval"):
+    for name in ("target_every", "global_batch_size", "batch_size", "log_interval"):
         if type(config[name]) is not int or config[name] < 1:
             raise ValueError(f"{name} 须为正整数")
     if type(config["seed"]) is not int or config["seed"] < 0:
@@ -29,6 +29,21 @@ def _validate(config):
     marks = config["save_progress_percent"]
     if not isinstance(marks, list) or any(type(p) is not int or not 1 <= p <= 100 for p in marks):
         raise ValueError("save_progress_percent 应填写 1 到 100 之间的整数")
+
+
+def training_steps(config, windows):
+    """专项批次按固定种子遍历窗口，末批不足时从下一遍补齐。"""
+    if ("steps" in config) == ("target_passes" in config):
+        raise ValueError("请在 steps 和 target_passes 中选择一项")
+    mode = "steps" if "steps" in config else "target_passes"
+    for key in (mode, "target_every", "global_batch_size"):
+        if type(config[key]) is not int or config[key] < 1:
+            raise ValueError(f"{key} 须为正整数")
+    if mode == "steps":
+        return config["steps"]
+    batch_size = config["global_batch_size"]
+    batches = (windows * config["target_passes"] + batch_size - 1) // batch_size
+    return batches * config["target_every"]
 
 
 def _batches(length, batch_size, seed):
@@ -66,7 +81,7 @@ def run(config, device, rank=0, world_size=1):
         "stage": "targeted_sft", "format_version": 1, "parent_sha256": sha256_file(parent),
         "manifest_sha256": sha256_file(manifest_path), "tokenizer_sha256": sha256_file(tokenizer),
         "target_sha256": sha256_file(source),
-        "settings": {k: config[k] for k in ("model_size", "steps", "global_batch_size", "target_every",
+        "settings": {k: config[k] for k in ("model_size", "global_batch_size", "target_every",
                                              "seed", "learning_rate", "warmup_ratio", "grad_clip")},
     }
     if manifest["tokenizer_sha256"] != identity["tokenizer_sha256"]:
@@ -83,7 +98,11 @@ def run(config, device, rank=0, world_size=1):
     if manifest["max_seq_len"] > model_config.max_seq_len:
         raise ValueError("通用数据缓存的序列长度超出了模型上下文")
 
-    total = config["steps"]
+    target = load_targeted(source, tokenizer, model_config.max_seq_len, data_dir.parent / "sft_targeted")
+    total = training_steps(config, len(target))
+    identity["settings"]["steps"] = total
+    if "target_passes" in config:
+        identity["settings"]["target_passes"] = config["target_passes"]
     # step 单独记录专项的更新数；parent_step 始终是起始通用 SFT 的训练步数。
     parent_step = state["step"]
     best_step, best_loss = 0, math.inf
@@ -94,7 +113,6 @@ def run(config, device, rank=0, world_size=1):
               f"专项 step 0/{total} | 全局批量 {config['global_batch_size']} | {device} × {world_size}", flush=True)
     original = SFTDataset(data_dir, "train")
     validation = SFTDataset(data_dir, "validation")
-    target = load_targeted(source, tokenizer, model_config.max_seq_len)
     every, batch = config["target_every"], config["global_batch_size"]
     if not len(original) or not len(validation) or not len(target):
         raise ValueError("通用训练、验证和专项数据集都需要至少一个样本")
