@@ -1,0 +1,50 @@
+{
+  "s": {
+    "parent_checkpoint": "outputs/checkpoints/pretrain_s/best.pt",
+    "tokenizer": "outputs/tokenizer/tokenizer.json",
+    "train_source": "data/processed/alignment/general.parquet",
+    "data_dir": "data/processed/sft_general",
+    "target_source": "data/processed/sft_specialty/train.parquet",
+    "max_seq_len": 512,
+    "output_dir": "outputs/checkpoints/sft_s",
+    "epochs": 3,
+    "global_batch_size": 16,
+    "batch_size": 8,
+    "target_every": 2,
+    "learning_rate": 2e-05,
+    "warmup_ratio": 0.025,
+    "grad_clip": 1.0,
+    "seed": 53,
+    "log_interval": 50,
+    "save_progress_percent": [
+      25,
+      50,
+      75,
+      100
+    ]
+  },
+  "m": {
+    "parent_checkpoint": "outputs/checkpoints/pretrain_m/best.pt",
+    "tokenizer": "outputs/tokenizer/tokenizer.json",
+    "train_source": "data/processed/alignment/general.parquet",
+    "data_dir": "data/processed/sft_general",
+    "target_source": "data/processed/sft_specialty/train.parquet",
+    "max_seq_len": 512,
+    "output_dir": "outputs/checkpoints/sft_m",
+    "epochs": 3,
+    "global_batch_size": 16,
+    "batch_size": 8,
+    "target_every": 2,
+    "learning_rate": 2e-05,
+    "warmup_ratio": 0.025,
+    "grad_clip": 1.0,
+    "seed": 53,
+    "log_interval": 50,
+    "save_progress_percent": [
+      25,
+      50,
+      75,
+      100
+    ]
+  }
+}

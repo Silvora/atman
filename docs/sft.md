@@ -2,85 +2,77 @@
 
 中文 · [English](sft.en.md) · [项目首页](../README.md)
 
-S 和 M 共用训练数据、步骤与评测题，各自从自己的基座权重开始。先在仓库根目录选择规格，在同一个终端依次执行下文命令，每个训练阶段完成后再启动下一阶段。[预训练指南](pretraining.md)
+以下流程用于训练新模型。M 使用 `MODEL=m`，S 使用 `MODEL=s`。每个阶段使用上一步的 `best.pt` 完成交接。[预训练指南](pretraining.md)
+
+| 阶段 | 起始权重 | 训练目标 |
+| --- | --- | --- |
+| 预训练 | 随机权重 | 预测下一个 token |
+| SFT | `pretrain_{size}/best.pt` | 同一次训练完成通用指令和专项对话监督 |
+| DPO | `sft_{size}/best.pt` | 用成对答案学习偏好 |
+| 强化学习 | `dpo_{size}/best.pt` | 在线采样，用可复算答案奖励答对且主动结束的回复 |
+| 可选领域微调 | 已对齐权重 | 根据具体场景调整模型，可采用 LoRA。训练入口待实现 |
 
 ```bash
-MODEL=s
-```
-
-训练 M 时设为 `MODEL=m`。每次启动一个训练阶段，都会读取配置指定的起始模型，从本阶段的第 0 步开始。下表中的 `{size}` 表示所选规格的小写字母，路径均相对于 `outputs/checkpoints/`。
-
-| 阶段 | 初始权重 | 默认训练量 | 输出目录 |
-| --- | --- | --- | --- |
-| 通用监督微调（SFT） | `pretrain_{size}/best.pt` | 3 轮 | `sft_{size}/` |
-| 多任务专项 SFT | `sft_{size}/best.pt` | 按实际专项窗口训练 1 遍 | `sft_multitask_{size}/` |
-| 直接偏好优化（DPO） | `sft_multitask_{size}/best.pt` | 3 轮 | `dpo_{size}/` |
-
-## 1. 通用 SFT
-
-```bash
-bash scripts/sft.sh prepare
+MODEL=m
 bash scripts/sft.sh "$MODEL" 0,1
-```
-
-`prepare` 在前台编码 TinyBrain 的 `data/raw/sft_small.parquet`。两档共用编码缓存和预训练词表。每个完整对话按内容哈希分到训练集或约占 2% 的验证集，工具对话会被跳过。每个训练窗口最多 512 token，损失覆盖当前助手回复及结束符。对话数、窗口数和监督 token 数记录在 `data/processed/sft/manifest.json`。
-
-```text
-<|bos|><|user|>你好<|end|><|assistant|>你好，有什么可以帮你？<|end|>
-```
-
-`0,1` 指定双卡，单卡可填 `0`。双卡训练时每卡每批 8 条，全局批量为 16。学习率经过 3% 的预热达到 `5e-5`。训练在进度 10%、25%、50%、75%、100% 时验证并保存。[S 配置](../configs/sft_s.json) · [M 配置](../configs/sft_m.json)
-
-## 2. 多任务专项 SFT
-
-数据指南说明如何构建 `data/raw/sft_multitask_full_zh.parquet`。当前语料覆盖 22 类任务，包含 1,157,928 条样本。训练时用 `parent_checkpoint` 指定的通用 SFT 权重初始化专项模型。默认读取本规格的 `best.pt`，也可改为同目录的 `latest.pt`。专项训练重新初始化 AdamW。专项训练交替使用通用对话和专项批次。专项批次保留对话历史，训练目标为最后一个助手回复和结束符。默认全局批量为 16，峰值学习率为 `2e-5`。[数据下载与构建](sft_sources.md)
-
-```bash
-bash scripts/sft.sh "multitask-$MODEL" 0,1
-```
-
-默认 `target_passes=1`。每 2 次更新用 1 批专项样本，全局批量为 16，总步数为专项窗口数除以 16、向上取整后乘以 2。最后一批如有空位，会用新一遍开头的样本补齐。两档模型共用按 Parquet、词表和窗口长度生成的磁盘缓存。
-
-专项训练按 25%、50%、75%、100% 验证并保存。训练器按**通用 SFT 验证损失**选择 `best.pt`。要看模型是否按任务要求回答，请使用后面的生成评测。[S 配置](../configs/sft_multitask_s.json) · [M 配置](../configs/sft_multitask_m.json)
-
-## 3. DPO
-
-策略模型和冻结参考模型都从对应规格的专项 SFT `best.pt` 初始化。每对数据在同一段对话历史下比较优选和劣选回答，训练只对最后一条回答及结束符计分。全局批量为 16，学习率为 `1e-6`，`beta` 为 0.1。[S 配置](../configs/dpo_s.json) · [M 配置](../configs/dpo_m.json)
-
-首次构建前，先完成 M 的专项 SFT。构建脚本下载固定版本的 MiniMind、COIG-P、HH-RLHF 中文 helpful 训练集，并用专项 M 从 TableQA 和 RiSAWOZ 标注材料中收集可核验的错答。两个回答分支各自连同历史都须能放入 512 token，训练和验证按对话历史或已标注的原材料分组隔离。[来源与校验值](../src/alignment/dpo_public.py) · [错答生成脚本](../src/alignment/dpo_model_errors.py)
-
-```bash
 bash scripts/dpo.sh prepare
-```
-
-S 和 M 共用 `data/processed/dpo_expanded/`。当前数据包含 **322,920 个训练对**、**6,123 个验证对**。已有数据时可以从下面的检查开始。`check` 读取数据并跑一批前向，`m` 或 `s` 启动后台训练。按当前配置，每轮 20,183 步，三轮共 60,549 步，训练器在 25%、50%、75%、100% 验证并保存。
-
-```bash
-bash scripts/dpo.sh check "$MODEL" cpu
 bash scripts/dpo.sh "$MODEL" 0,1
 ```
 
-## 重复运行
+SFT 用同一个优化器训练通用与专项批次。SFT 和 DPO 各有一份配置，脚本按 `s` 或 `m` 读取对应参数。SFT 的 `epochs` 按专项样本的遍历次数计算，通用样本按批次比例穿插。DPO 的 `epochs` 按偏好数据计。[SFT 配置](../configs/sft.json) · [DPO 配置](../configs/dpo.json) · [SFT 语料来源](sft_sources.md)
 
-后台命令会打印 PID 和查看日志的命令。运行 `kill PID` 可停止训练，将 PID 换成脚本打印的数字。再次启动同一阶段时，训练器会将已有的非空检查点目录就地改名为 `<原目录名>.previous-<时间戳>`。新训练从表中列出的起始模型开始，并在配置指定的目录保存结果。
+DPO 的策略模型和冻结参考模型均从 SFT 权重初始化。后台阶段完成后再运行下一阶段。使用单卡时填一个 GPU 编号。
+
+重新训练 M 时，脚本直接读取 `outputs/checkpoints/pretrain_m/best.pt`，完成后发布 `outputs/checkpoints/sft_m/best.pt`。S 和 M 的 DPO 使用 `dpo_shared`。
+
+每个阶段在启动前固定数据、目标和训练预算。阶段完成后用留出题评测并交接权重。领域微调用于有明确需求的定制任务。
+
+[MiniMind 后训练](https://github.com/jingyaogong/minimind) · [TinyBrain 在线强化学习](https://github.com/logitcai/tinybrain) · [How to Train Your GPT 微调指南](https://github.com/l0K1ngg/how-to-train-your-gpt-zh/tree/main/fine-tuning)
+
+## 强化学习
+
+```bash
+bash scripts/rl.sh prepare
+bash scripts/rl.sh check "$MODEL" 0,1
+bash scripts/rl.sh "$MODEL" 0,1
+```
+
+使用 Ape210K 公开验证分区作为原始题池，按标注算式精确复算，剔除归一化后与 SFT、DPO 或现有评测相同的题面，再按题面模板划分项目自己的训练集和验证集。两档共用 `data/processed/rl/` 下的 Parquet 和清单。[Ape210K 数据](https://github.com/Chenny0808/ape210k)
+
+训练从 DPO 权重在线采样，每题默认 6 个回答。数值答对且主动结束得 1 分，合法数值答错且主动结束得 0.05 分，其余为 0 分。策略使用组内相对奖励更新，并用固定 DPO 参考模型计算 KL 约束。默认最多更新 2,000 步。验证记录 DPO 基线，按答对且主动结束的题数选择 `outputs/checkpoints/rl_{size}/best.pt`。[RL 配置](../configs/rl.json)
 
 ## 评测
 
 用同一份 66 题中文题集比较 DPO 前后的回答。脚本按贪心策略生成，每题默认最多 128 个新 token。27 道客观题自动评分，另有 39 道开放题附人工判据。[22 类留出题](../data/eval/multitask_22_zh.jsonl)
 
 ```bash
-python -m src.alignment.multitask_eval \
-  --checkpoint "outputs/checkpoints/sft_multitask_${MODEL}/best.pt" \
+python -m src.alignment.evaluate \
+  --checkpoint "outputs/checkpoints/sft_${MODEL}/best.pt" \
   --suite data/eval/multitask_22_zh.jsonl \
   --device cuda \
-  --output "outputs/experiments/dpo_${MODEL}/before_dpo.json"
+  --output "outputs/experiments/sft_${MODEL}.json"
 
 bash scripts/dpo.sh eval "$MODEL" 0
 ```
 
-第二条命令将结果写入同目录的 `after_dpo.json`。两份报告均包含严格答对数、主动结束数和逐题回答。省略 Python 评测命令的 `--suite` 参数时，默认使用 40 道题的简测集。[40 题简测](../data/eval/multitask_zh.jsonl)
+每个阶段和模型规格各保留一份报告。M 的默认路径为 `outputs/experiments/sft_m.json` 和 `outputs/experiments/dpo_m.json`。重测会覆盖对应报告。每份报告包含检查点步数、严格答对数、答对且主动结束数和逐题回答。
 
-当前多任务专项 M 与它的通用 SFT 起点在同一解码设置下实测如下。主动结束指在上限内生成结束标记。
+### M 历次 DPO 对比
+
+下列路径记录历史评测使用的检查点位置。重训后，以旧目录归档和逐题结果中的步数及指纹为准。
+
+早期实验的检查点与数据记录见下表。
+
+| 实验 | 数据目录（位于 `data/processed/`） | 完成训练轮数 | 用于对比的检查点（位于 `outputs/checkpoints/`） |
+| --- | --- | ---: | --- |
+| DPO 实验 1 · 扩充偏好 | `dpo_expanded/` | 3 | `dpo_m/best.pt`，第 15,138 步 |
+| DPO 实验 2 · 短答 | `dpo_short/` | 1 | `dpo_m_short/best.pt`，第 3,298 步 |
+| DPO 实验 3 · 多轮 | `dpo_short_multiturn/` | 1 | `dpo_m_multiturn/best.pt`，第 4,711 步 |
+| DPO 实验 4 · 多字段与编号 | `dpo_short_field_updates/` | 1 | `dpo_m_field_updates/best.pt`，第 6,115 步 |
+
+对比沿用相同题集、贪心解码和 128 token 上限，包含 66 题集、40 题集、24 道字段与多轮题及 12 道寄存票题。记录严格答对且主动结束的题数，并单独统计主动结束、多字段 JSON 和柜号提取。另跑 512 token 时，注明上限并记录结果差异。
+
+下表为 M 的两个 SFT 基线。主动结束指在上限内生成结束标记。
 
 | 评测 | 通用 SFT M | 多任务专项 SFT M |
 | --- | ---: | ---: |
@@ -88,6 +80,29 @@ bash scripts/dpo.sh eval "$MODEL" 0
 | 66 题中主动结束 | 5/66 | 54/66 |
 | 40 题中客观题严格答对 | 0/20 | 3/20 |
 | 40 题中主动结束 | 6/40 | 31/40 |
+
+## 公开后训练语料
+
+共享专项数据读取 `data/processed/sft_specialty/train.parquet`。复核后追加 20,780 条。MiniMind 提供 15,811 条经算式复核的数学题。TinyBrain 的强化学习数据提供 4,958 条诗词填空和 11 条由 CMRC2018 训练分区交叉验证的短摘录题。阅读题按原始问题去掉与现有 CMRC 样本的重复，评测隔离额外比对文章和诗词作品。审阅发现 TinyBrain SFT Medium 的开放问答存在答非所问等问题，已从补充集移除。新增样本保留上游行号，完整对话限 512 token。同目录的 `manifest.json` 记录计数和文件指纹。 [MiniMind 数据](https://huggingface.co/datasets/jingyaogong/minimind_dataset/tree/312afb4f76391145c6902f765bb51691c09a12f5) · [TinyBrain 数据](https://www.modelscope.cn/datasets/caiwangzsnm/tinybrain-dataset) · [CMRC2018](https://github.com/ymcui/cmrc2018)
+
+```bash
+bash scripts/download_data.sh --sft-posttrain
+bash scripts/sft.sh prepare "$MODEL"
+
+```
+
+## M 专项数据对照记录
+
+此前的专项对照从同一个通用 SFT 检查点开始，按任务一对一替换旧专项样本。对照配方使用同一批量、学习率、随机种子和 161,988 个更新步。替换清单与输入指纹保存在 `data/processed/specialty_m_comparison/manifest.json`。
+
+训练补充取自学校目录和零售客服对话。学校目录提供真实字段值，填表更正是构造的任务。评测使用停车场和图书馆的独立来源快照，每道题使用一个不同的原始实体。每一轮生成都使用模型自己的前轮回复。 [学校目录](https://data.gov.hk/sc-data/dataset/hk-edb-schinfo-school-location-and-information/resource/ac24fc01-d0ed-4cf5-b100-b85cb4aced8f) · [零售客服对话](https://aclanthology.org/2024.sigdial-1.25/) · [停车场资料](https://data.gov.hk/en-data/dataset/hk-td-tis_5-real-time-parking-vacancy-data/resource/c3164192-ff93-4538-9643-e9b7cd4abef6) · [图书馆快照](https://www.hkpl.gov.hk/en/common/others/gov-data/data-dictionaries/Data_Dictionary_for_AOC_EN_v1.0.pdf)
+
+```bash
+bash scripts/download_data.sh --sft-comparison
+python -m src.alignment.sft.comparison
+```
+
+这次对照用 `data/processed/specialty_m_comparison/evaluation.jsonl` 评测，以整个对话的所有轮次均答对并结束为主要指标。
 
 ## 浏览器对话
 
@@ -97,7 +112,7 @@ bash scripts/dpo.sh eval "$MODEL" 0
 python -m pip install -r requirements-web.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
-bash scripts/export_web.sh "$MODEL" --stage targeted_sft
+bash scripts/export_web.sh "$MODEL" --stage dpo
 ```
 
 ```bash
@@ -105,6 +120,6 @@ cd web
 serve .
 ```
 
-打开终端显示的网址。模型菜单分为「专项 SFT」「通用 SFT」「预训练基座」三组，只显示已经导出的模型。前两组用于对话，基座用于文本续写。
+打开终端显示的网址。SFT 和 DPO 模型用于对话，预训练基座用于文本续写。
 
-点击「加载模型」或首次发送问题时，浏览器读取所选 ONNX 权重，并通过 WebAssembly 在本机 CPU 上初始化推理。页面分别显示读取和初始化用时。同一页面选中同一个模型时，新对话会复用已加载的会话。
+选择模型后，浏览器自动读取 ONNX 权重并初始化 WebAssembly 推理。切回本页已加载的模型时会直接复用推理会话。浏览器支持站点缓存时，刷新后可复用缓存的权重，推理会话会重新初始化。

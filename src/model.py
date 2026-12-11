@@ -158,7 +158,7 @@ class AtmanLM(nn.Module):
             if isinstance(module, (nn.Linear, nn.Embedding)) and module is not self.lm_head:
                 nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
-    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+    def _hidden_states(self, input_ids: torch.Tensor) -> torch.Tensor:
         if input_ids.ndim != 2 or input_ids.shape[1] == 0:
             raise ValueError("input_ids 应是非空的 [batch, sequence] 二维张量。")
         if input_ids.shape[1] > self.config.max_seq_len:
@@ -168,4 +168,13 @@ class AtmanLM(nn.Module):
         hidden = self.token_embedding(input_ids)
         for block in self.blocks:
             hidden = block(hidden)
-        return self.lm_head(self.final_norm(hidden))
+        return self.final_norm(hidden)
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        return self.lm_head(self._hidden_states(input_ids))
+
+    def next_token_logits(self, input_ids: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
+        """只投影每行的最后一个有效位置，避免为整个前缀计算词表分数。"""
+        hidden = self._hidden_states(input_ids)
+        rows = torch.arange(input_ids.shape[0], device=input_ids.device)
+        return self.lm_head(hidden[rows, positions])

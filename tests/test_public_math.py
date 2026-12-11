@@ -1,6 +1,6 @@
 import unittest
 
-from src.alignment.public_math import checked_row, equation_value
+from src.alignment.sources.math import checked_row, equation_value
 
 
 class Math23KTests(unittest.TestCase):

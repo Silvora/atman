@@ -11,14 +11,21 @@ import torch
 from torch import nn
 
 from .model import AtmanLM, ModelConfig
+from .training_config import DPO_CONFIG, PRETRAIN_CONFIG, SFT_CONFIG, load_config
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# 每个阶段分别指定训练检查点前缀和网页模型目录前缀。
-STAGE_PREFIXES = {
-    "pretrain": ("pretrain_", ""),
-    "sft": ("sft_", "sft-"),
-    "targeted_sft": ("sft_multitask_", "sft-multitask-"),
+WEB_PREFIXES = {
+    "pretrain": "",
+    "sft": "sft-",
+    "targeted_sft": "sft-multitask-",
+    "dpo": "dpo-",
+}
+TRAINING_CONFIGS = {
+    "pretrain": PRETRAIN_CONFIG,
+    "sft": SFT_CONFIG,
+    "targeted_sft": SFT_CONFIG,
+    "dpo": DPO_CONFIG,
 }
 
 
@@ -43,8 +50,8 @@ def export(size, stage="pretrain"):
     except ImportError as exc:
         raise ValueError("导出环境需要安装 onnx 和 onnxruntime") from exc
 
-    checkpoint_prefix, web_prefix = STAGE_PREFIXES[stage]
-    directory = ROOT / "outputs" / "checkpoints" / f"{checkpoint_prefix}{size}"
+    training = load_config(ROOT / TRAINING_CONFIGS[stage], size)
+    directory = ROOT / training["output_dir"]
     with (directory / "best.pt").open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         stream.seek(0)
@@ -52,7 +59,10 @@ def export(size, stage="pretrain"):
     config = ModelConfig(**checkpoint["model_config"])
     if config.size != size or checkpoint["step"] < 1:
         raise ValueError("所选模型尚无已训练的 best.pt")
-    if checkpoint.get("stage", "pretrain") != stage:
+    checkpoint_stage = checkpoint.get("stage", "pretrain")
+    if stage == "sft" and checkpoint_stage == "targeted_sft":
+        stage = checkpoint_stage
+    if checkpoint_stage != stage:
         raise ValueError("检查点的训练阶段与所选阶段不一致")
     tokenizer = directory / "tokenizer.json" if stage == "pretrain" else ROOT / "outputs/tokenizer/tokenizer.json"
     if hashlib.sha256(tokenizer.read_bytes()).hexdigest() != checkpoint["tokenizer_sha256"]:
@@ -65,7 +75,7 @@ def export(size, stage="pretrain"):
 
     parent = ROOT / "web" / "models"
     parent.mkdir(parents=True, exist_ok=True)
-    destination = parent / f"{web_prefix}{size}"
+    destination = parent / f"{WEB_PREFIXES[stage]}{size}"
     if destination.exists():
         raise FileExistsError(f"已存在 {destination}；如需更换模型，请先移走这个目录")
     with tempfile.TemporaryDirectory(dir=parent, prefix=f".export-{size}-") as tmp:
@@ -99,7 +109,7 @@ def export(size, stage="pretrain"):
         if stage != "pretrain":
             for token in ("system", "user", "assistant", "end"):
                 metadata[f"{token}_token_id"] = special[f"<|{token}|>"]
-        if stage == "targeted_sft":
+        if stage in ("targeted_sft", "dpo"):
             metadata["parent_step"] = checkpoint["parent_step"]
         (package / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         package.rename(destination)
@@ -109,8 +119,8 @@ def export(size, stage="pretrain"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("size", choices=("s", "m"))
-    parser.add_argument("--stage", choices=tuple(STAGE_PREFIXES), default="pretrain",
-                        help="选择预训练、通用 SFT 或专项 SFT 的最佳权重")
+    parser.add_argument("--stage", choices=tuple(WEB_PREFIXES), default="pretrain",
+                        help="选择预训练、SFT 或 DPO 的最佳权重")
     args = parser.parse_args()
     try:
         export(args.size, args.stage)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 默认后台用 GPU 0、1 依次完成 S 和 M。训练参数读取各自的 JSON 配置。
+# 默认后台用 GPU 0、1 依次完成 S 和 M。按规格读取预训练配置。
 set -euo pipefail
 
 usage() {
@@ -31,10 +31,14 @@ case "$profile" in
 esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+ATMAN_RUN_TIMESTAMP=$(python -m src.run_directory)
+export ATMAN_RUN_TIMESTAMP
 if [[ $worker == false ]]; then
     mkdir -p outputs/logs
-    log="$PWD/outputs/logs/pretrain_${profile}_$(date +%Y%m%d_%H%M%S)_$$.log"
-    nohup bash scripts/pretrain.sh --worker "$profile" "$gpus" </dev/null >"$log" 2>&1 &
+    log="$PWD/outputs/logs/pretrain_${profile}_${ATMAN_RUN_TIMESTAMP}.log"
+    set -o noclobber
+    : >"$log"
+    nohup bash scripts/pretrain.sh --worker "$profile" "$gpus" </dev/null >>"$log" 2>&1 &
     printf '后台 PID：%s\n查看进度：tail -f %q\n' "$!" "$log"
     exit 0
 fi
@@ -49,10 +53,10 @@ stop_queue() {
 }
 trap stop_queue TERM
 
+config="configs/pretrain.json"
 for model in "${models[@]}"; do
-    config="configs/pretrain_$model.json"
     printf '模型 %s，GPU %s，配置 %s\n' "$model" "$gpus" "$config"
-    python -u -m src.pretraining.pretrain --config "$config" --gpus "$gpus" &
+    python -u -m src.pretraining.pretrain --config "$config" --model "$model" --gpus "$gpus" &
     child_pid=$!
     if wait "$child_pid"; then
         child_pid=

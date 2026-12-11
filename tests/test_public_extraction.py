@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from src.alignment.public_extraction import FIELD_TASK, JSON_TASK, _entities, _excerpt, cmrc_rows, rows
+from src.alignment.sources.structured import FIELD_TASK, JSON_TASK, _entities, _excerpt, cmrc_rows, entity_rows
 
 
 class PublicExtractionTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class PublicExtractionTests(unittest.TestCase):
                 records.append(records[0])
                 archive.writestr("train.json", "\n".join(json.dumps(r) for r in records))
                 archive.writestr("dev.json", "invalid JSON")
-            converted = list(rows(archive_path))
+            converted = list(entity_rows(archive_path))
         self.assertEqual(len(converted), 200)
         types = set()
         for row in converted:

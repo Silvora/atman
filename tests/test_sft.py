@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.alignment.data import SFTDataset, collate_batch, prepare_data
 from src.pretraining.data import SPECIAL_TOKENS, sha256_file
 from src.model import AtmanLM, ModelConfig
-from src.alignment import training, targeted_training, dpo_train
+from src.alignment.dpo import train as dpo_train
+from src.alignment.sft import training
+from src.training_config import DPO_CONFIG, SFT_CONFIG, load_config
 
 
 class SFTDataTests(unittest.TestCase):
@@ -57,45 +59,39 @@ class SFTDataTests(unittest.TestCase):
         source = self.write_dialogue("train", [("user", "question"), ("assistant", "first")])
         self.prepare(source, max_length=16)
         base = self.root / "base.pt"
-        torch.save({"model": AtmanLM(spec).state_dict(), "model_config": asdict(spec),
+        torch.save({"stage": "pretrain", "step": 42, "model": AtmanLM(spec).state_dict(), "model_config": asdict(spec),
                     "tokenizer_sha256": sha256_file(self.tokenizer)}, base)
-        configs = Path(__file__).resolve().parents[1] / "configs"
-        general = json.loads((configs / "sft_s.json").read_text())
-        general.update(base_checkpoint=str(base), tokenizer=str(self.tokenizer), epochs=1, batch_size=1,
-                       data_dir=str(self.cache), max_seq_len=16, output_dir=str(self.root / "general"))
-        target = json.loads((configs / "sft_multitask_s.json").read_text())
-        target.pop("target_passes", None)  # 旧 steps 配置仍可从通用权重启动。
-        target.update(parent_checkpoint=str(self.root / "general/best.pt"), tokenizer=str(self.tokenizer),
-                      data_dir=str(self.cache), target_source=str(source), steps=1, global_batch_size=1,
-                      target_every=1, output_dir=str(self.root / "target"))
+        root = Path(__file__).resolve().parents[1]
+        sft = load_config(root / SFT_CONFIG, "s")
+        sft.update(parent_checkpoint=str(base), tokenizer=str(self.tokenizer),
+                   data_dir=str(self.cache), target_source=str(source), global_batch_size=1,
+                   batch_size=1, epochs=1, output_dir=str(self.root / "sft"))
         dpo_dir = self.root / "pairs"
         dpo_dir.mkdir()
         for split, prompt in (("train", "question"), ("validation", "validation")):
             pair = {"messages": [{"role": "user", "content": prompt}], "chosen": "first", "rejected": "second"}
             (dpo_dir / f"{split}.jsonl").write_text(json.dumps(pair) + "\n")
-        dpo = json.loads((configs / "dpo_s.json").read_text())
-        dpo.update(parent_checkpoint=str(self.root / "target/best.pt"), tokenizer=str(self.tokenizer),
+        dpo = load_config(root / DPO_CONFIG, "s")
+        dpo.update(parent_checkpoint=str(self.root / "sft/best.pt"), tokenizer=str(self.tokenizer),
                    data_dir=str(dpo_dir), global_batch_size=1, epochs=1, output_dir=str(self.root / "dpo"))
         device = torch.device("cpu")
-        stages = [(general, training.run), (target, targeted_training.run),
-                  (dpo, lambda cfg, dev: dpo_train.train(cfg, dev, 0, 1, dry_run=False))]
-        for config, run in stages:
+        stages = [(sft, 2, lambda cfg: training.run_targeted(cfg, device, from_pretrain=True)),
+                  (dpo, 1, lambda cfg: dpo_train.train(cfg, device, 0, 1, dry_run=False))]
+        for config, expected_steps, run in stages:
             with self.subTest(output=config["output_dir"]), redirect_stdout(io.StringIO()):
-                run(config, device)
+                run(config)
                 latest = Path(config["output_dir"]) / "latest.pt"
                 first = torch.load(latest, weights_only=True)
                 latest.write_bytes(b"incomplete previous run")
                 if config is dpo:
                     dpo_train.train(config, device, 0, 1, dry_run=True)
                     self.assertEqual(latest.read_bytes(), b"incomplete previous run")
-                    self.assertFalse(list(self.root.glob("dpo.previous-*")))
-                if config is target:
-                    # 也允许指定完整的父 latest，但专项不继承父阶段的 AdamW 步数。
-                    target["parent_checkpoint"] = str(self.root / "general/latest.pt")
-                run(config, device)
+                    self.assertEqual(len(list(self.root.glob("dpo_*"))), 1)
+                run(config)
                 fresh = torch.load(latest, weights_only=True)
-                self.assertEqual(fresh["step"], 1)
-                self.assertEqual(next(iter(fresh["optimizer"]["state"].values()))["step"].item(), 1)
+                self.assertEqual(fresh["step"], expected_steps)
+                self.assertEqual(next(iter(fresh["optimizer"]["state"].values()))["step"].item(), expected_steps)
+                self.assertEqual(fresh["parent_sha256"], sha256_file(Path(config["parent_checkpoint"])))
                 for name, tensor in first["model"].items():
                     torch.testing.assert_close(fresh["model"][name], tensor, rtol=0, atol=0)
 

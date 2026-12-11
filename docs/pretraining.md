@@ -47,7 +47,7 @@ bash scripts/train_tokenizer.sh
 | `outputs/tokenizer/tokenizer.json` | 编码和推理共用的分词器 |
 | `data/tokenized/pretrain/` | `train.bin`、`validation.bin`、`test.bin` 及记录数量与指纹的 `manifest.json` |
 
-S 和 M 预训练直接读取已有词表和编码。再次运行分词命令会按配置从头清洗、训练词表和编码。构建期间仍可使用旧产物。成功后旧的三个目录会改名为带相同 `.previous-时间戳` 后缀的同级目录，新产物发布到配置中的路径。重建时请预留容纳新一份处理结果和编码的空间。
+S 和 M 预训练直接读取已有词表和编码。再次运行分词命令会按配置从头清洗、训练词表和编码。分词日志和三个产物目录使用同一个 UTC 时间戳后缀。构建成功后，配置中的固定路径指向这次的产物。重建时请预留容纳新一份处理结果和编码的空间。
 
 ## 3. 选择模型并训练
 
@@ -56,7 +56,7 @@ S 和 M 预训练直接读取已有词表和编码。再次运行分词命令会
 | S | 8 | 512 | 1,408 | 8 | 29,893,120 | 512 token |
 | M | 12 | 768 | 2,048 | 12 | 91,245,312 | 512 token |
 
-两个模型都使用多头因果自注意力、RoPE、RMSNorm 和 SwiGLU。输入词嵌入与输出投影共享权重，表中只计一次。[模型实现](../src/model.py) · [S 配置](../configs/pretrain_s.json) · [M 配置](../configs/pretrain_m.json)
+两个模型都使用多头因果自注意力、RoPE、RMSNorm 和 SwiGLU。输入词嵌入与输出投影共享权重，表中只计一次。[模型实现](../src/model.py) · [预训练配置](../configs/pretrain.json)
 
 选择模型规格后，用同一个脚本启动训练。下面以 S 为例，训练 M 时把 `MODEL=s` 换成 `MODEL=m`。脚本使用当前环境的 CUDA 版 PyTorch，多卡通过单机 DDP 训练同一个模型。
 
@@ -76,7 +76,7 @@ bash scripts/pretrain.sh "$MODEL" 0,1
 | `outputs/checkpoints/pretrain_{s,m}/latest.pt` | 本次训练最近一次保存的模型和步数 |
 | 同目录的 `best.pt` | 保存点中验证损失最低的模型权重，供续写和通用 SFT 加载 |
 
-要停止训练，运行 `kill PID`，将 PID 换成脚本打印的数字。下次启动同一规格时，训练器会将已有的非空检查点目录就地改名为 `<原目录名>.previous-<时间戳>`，并在配置指定的目录写入本次结果。两次训练可共用已编码的数据。
+要停止训练，运行 `kill PID`，将 PID 换成脚本打印的数字。每次训练的检查点写入 `pretrain_<规格>_<UTC 时间戳>/`。训练成功后，配置中的固定路径指向这次的检查点。需要查看中途保存的检查点时，直接打开带时间戳的目录。
 
 ## 4. 检查续写和验证结果
 

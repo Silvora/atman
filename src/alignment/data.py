@@ -1,23 +1,26 @@
-"""将多轮 Parquet 对话编码为共用的 SFT 样本；只有当前助手回复参与损失计算。"""
+"""通用与专项 SFT 的对话编码、磁盘缓存和批处理。"""
 
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from contextlib import ExitStack
 import hashlib
 import json
-from pathlib import Path
+import re
+import shutil
 import struct
+import unicodedata
+from collections import Counter
+from contextlib import ExitStack
+from pathlib import Path
 
-from filelock import FileLock
 import numpy as np
 import pyarrow.parquet as pq
-from tokenizers import Tokenizer
 import torch
+from filelock import FileLock
+from tokenizers import Tokenizer
 from torch.nn.utils.rnn import pad_sequence
 
-from src.pretraining.data import SPECIAL_TOKENS, sha256_file
+from ..pretraining.data import SPECIAL_TOKENS, sha256_file
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +29,34 @@ IGNORE = -100
 # 每个索引记录两个位置：完整序列在 token 文件的起点、首个监督 token 在序列内的位置。
 INDEX_DTYPE = np.dtype([("offset", "<u8"), ("prefix", "<u4")])
 INDEX_RECORD = struct.Struct("<QI")
+SPLIT_METHOD = "conversation_sha256_validation_2pct"
+
+
+def identity_text(text):
+    """归一化副本只用于判重，训练仍使用原始正文。"""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip()
+
+
+def dialogue_identity(turns):
+    serialized = json.dumps([(role, identity_text(text)) for role, text in turns],
+                            ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(serialized).digest()
+
+
+def dialogue_digest(turns):
+    serialized = json.dumps(turns, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(serialized).digest()
+
+
+def preference_identity(messages, chosen, rejected):
+    prompt = dialogue_identity((message["role"], message["content"]) for message in messages)
+    answers = tuple(hashlib.sha256(identity_text(answer).encode()).digest()
+                    for answer in (chosen, rejected))
+    return prompt, *answers
+
+
+def is_validation(digest):
+    return int.from_bytes(digest[:8], "big") < 2**64 * 2 // 100
 
 
 def _conversation(messages):
@@ -88,6 +119,7 @@ def _write_source(source, explicit_split, writers, stats, tokenizer, ids, max_se
     if "messages" not in parquet.schema_arrow.names:
         raise ValueError(f"{source} 缺少 messages 列")
     counts = Counter()
+    seen = set()
     print(f"开始编码 {source.name}，共 {parquet.metadata.num_rows:,} 条对话", flush=True)
     for batch in parquet.iter_batches(batch_size=64, columns=["messages"]):
         conversations = []
@@ -98,16 +130,19 @@ def _write_source(source, explicit_split, writers, stats, tokenizer, ids, max_se
             if reason:
                 counts[reason] += 1
                 continue
-            serialized = json.dumps(turns, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            digest = hashlib.sha256(serialized).digest()
+            identity = dialogue_identity(turns)
+            if identity in seen:
+                counts["duplicate_conversations"] += 1
+                continue
             if explicit_split == "validation":
-                heldout_digests.add(digest)
-            if explicit_split == "train" and digest in heldout_digests:
+                heldout_digests.add(identity)
+            if explicit_split == "train" and identity in heldout_digests:
                 counts["validation_overlap"] += 1
                 continue
+            seen.add(identity)
             split = explicit_split
             if split is None:
-                split = "validation" if int.from_bytes(digest[:8], "big") < (2**64 * 2 // 100) else "train"
+                split = "validation" if is_validation(dialogue_digest(turns)) else "train"
             conversations.append((split, turns))
             texts.extend(content for _, content in turns)
         # Rust 并行编码一个小批次，各样本的 role 和 end 标记在 Python 中显式插入。
@@ -150,6 +185,24 @@ def verify_cache(directory: Path, manifest: dict) -> None:
                 raise ValueError(f"{name} 校验失败，缓存与清单不符")
 
 
+def publish_cache(staging, output_dir, previous):
+    """保留旧缓存直到新缓存发布成功，供已有进程继续读取其文件映射。"""
+    if previous.exists() and not output_dir.exists():
+        previous.rename(output_dir)
+    if previous.exists():
+        shutil.rmtree(previous)
+    if output_dir.exists():
+        output_dir.rename(previous)
+    try:
+        staging.rename(output_dir)
+    except OSError:
+        if previous.exists():
+            previous.rename(output_dir)
+        raise
+    if previous.exists():
+        shutil.rmtree(previous)
+
+
 def prepare_data(train_path: Path, validation_path: Path | None, tokenizer_path: Path,
                  output_dir: Path, max_seq_len: int = 512) -> dict:
     """指定验证集时排除其中完全相同的训练对话；默认对有效对话按内容哈希留出约 2%。"""
@@ -165,20 +218,27 @@ def prepare_data(train_path: Path, validation_path: Path | None, tokenizer_path:
     settings = {
         "format_version": 1, "source_sha256": fingerprints,
         "tokenizer_sha256": sha256_file(tokenizer_path), "max_seq_len": max_seq_len,
-        "split_method": "separate_files" if validation_path is not None else "conversation_sha256_validation_2pct",
+        "split_method": "separate_files" if validation_path is not None else SPLIT_METHOD,
+        "deduplicate_conversations": "nfkc_whitespace_v1",
     }
-
     tokenizer, ids = load_sft_tokenizer(tokenizer_path)
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     staging = output_dir.with_name(output_dir.name + ".sft-building")
+    previous = output_dir.with_name(output_dir.name + ".sft-previous")
     with FileLock(str(staging) + ".lock"):
+        if previous.exists() and not output_dir.exists():
+            previous.rename(output_dir)
         if output_dir.exists() and any(output_dir.iterdir()):
             manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
-            if any(manifest.get(key) != value for key, value in settings.items()):
+            differences = {key for key, value in settings.items() if manifest.get(key) != value}
+            if not differences:
+                verify_cache(output_dir, manifest)
+                if previous.exists():
+                    shutil.rmtree(previous)
+                return manifest
+            if differences != {"deduplicate_conversations"} or "deduplicate_conversations" in manifest:
                 raise ValueError(f"已有 SFT 缓存与输入或配置不符。可使用新的 --output-dir：{output_dir}")
-            verify_cache(output_dir, manifest)
-            return manifest
 
         # 中断后重跑会在相同的暂存文件中重新编码。锁覆盖检查、写入与发布全过程。
         staging.mkdir(exist_ok=True)
@@ -204,10 +264,7 @@ def prepare_data(train_path: Path, validation_path: Path | None, tokenizer_path:
         manifest = {**settings, "vocab_size": tokenizer.get_vocab_size(), "inputs": counts,
                     "splits": stats, "files_sha256": files_sha256}
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        # 父目录相同，因此两个集合与清单可作为一个目录原子发布。
-        if output_dir.is_dir():
-            output_dir.rmdir()  # 兼容调用方预先建立的空输出目录。
-        staging.rename(output_dir)
+        publish_cache(staging, output_dir, previous)
         return manifest
 
 
@@ -262,6 +319,92 @@ def main():
     result = prepare_data(args.train, args.validation, args.tokenizer, args.output_dir, args.max_seq_len)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print(f"SFT 数据目录：{args.output_dir.resolve()}")
+
+
+# 专项对话编码与缓存
+
+def _windows(path, tokenizer, ids, max_seq_len):
+    """分批编码，完整保留最后一条助手回复及结束符。"""
+    row_number = 0
+    with pq.ParquetFile(path) as parquet:
+        if "messages" not in parquet.schema_arrow.names:
+            raise ValueError(f"{path} 缺少 messages 列")
+        for batch in parquet.iter_batches(batch_size=128, columns=["messages"]):
+            conversations = []
+            texts = []
+            for messages in batch.column(0).to_pylist():
+                row_number += 1
+                turns, reason = _conversation(messages)
+                if reason:
+                    raise ValueError(f"{path} 第 {row_number} 条对话无效：{reason}")
+                # 专项样本依赖最后一个参考答案。拒绝空消息和尾部无答案的请求。
+                if len(turns) != len(messages):
+                    raise ValueError(f"{path} 第 {row_number} 条含空消息或结尾缺少助手答案")
+                conversations.append(turns)
+                texts.extend(content for _, content in turns)
+            encodings = iter(tokenizer.encode_batch(texts, add_special_tokens=False))
+            for turns in conversations:
+                yield from _examples(turns, encodings, ids, max_seq_len, final_only=True)
+
+
+class TargetedDataset(SFTDataset):
+    """整数下标只分配一条样本，兼容此前列表的负下标和显式切片。"""
+
+    def __getitem__(self, idx):
+        if isinstance(idx, slice):
+            return [self[i] for i in range(*idx.indices(len(self)))]
+        return super().__getitem__(idx + len(self) if idx < 0 else idx)
+
+
+def _build_cache(directory, path, tokenizer_path, settings):
+    tokenizer, ids = load_sft_tokenizer(tokenizer_path)
+    samples = tokens = targets = 0
+    with (directory / "train.tokens").open("wb") as data, (directory / "train.index").open("wb") as index:
+        for chunk, prefix in _windows(path, tokenizer, ids, settings["max_seq_len"]):
+            index.write(INDEX_RECORD.pack(tokens, prefix))
+            data.write(np.asarray(chunk, dtype="<u2").tobytes())
+            samples += 1
+            tokens += len(chunk)
+            targets += len(chunk) - prefix
+    if not samples:
+        raise ValueError(f"{path} 没有专项训练样本")
+    if sha256_file(path) != settings["source_sha256"] or sha256_file(tokenizer_path) != settings["tokenizer_sha256"]:
+        raise ValueError("编码期间专项 Parquet 或词表已更改，请重新准备")
+    manifest = {**settings, "splits": {"train": {"samples": samples, "tokens": tokens, "target_tokens": targets}},
+                "files_sha256": {name: sha256_file(directory / name) for name in ("train.tokens", "train.index")}}
+    (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def load_targeted(path: Path, tokenizer_path: Path, max_seq_len: int, cache_dir=None, *, verify=False):
+    """返回与通用 SFT 相同的只读映射，每次取样才创建本条的 tensors。"""
+    if type(max_seq_len) is not int or not 1 <= max_seq_len < 2**32:
+        raise ValueError("专项数据的 max_seq_len 必须是可用 uint32 表示的正整数")
+    path = Path(path)
+    tokenizer_path = Path(tokenizer_path)
+    root = Path(cache_dir) if cache_dir is not None else path.parent / ".sft-target-cache"
+    root.mkdir(parents=True, exist_ok=True)
+    settings = {"format_version": 1, "target_encoding": "final_assistant_v1",
+                "source_sha256": sha256_file(path), "tokenizer_sha256": sha256_file(tokenizer_path),
+                "max_seq_len": max_seq_len}
+    key = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    destination = root / key
+
+    if not destination.exists():
+        with FileLock(str(destination) + ".lock"):
+            if not destination.exists():
+                # 固定暂存目录使 SIGKILL 后重试直接覆盖未完成的文件。
+                staged = root / (key + ".building")
+                staged.mkdir(exist_ok=True)
+                _build_cache(staged, path, tokenizer_path, settings)
+                staged.rename(destination)
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    if any(manifest.get(k) != v for k, v in settings.items()):
+        raise ValueError(f"专项缓存与输入指纹不匹配：{destination}")
+    if verify:
+        for name in ("train.tokens", "train.index"):
+            if sha256_file(destination / name) != manifest["files_sha256"][name]:
+                raise ValueError(f"专项缓存校验失败：{destination / name}")
+    return TargetedDataset(destination, "train")
 
 
 if __name__ == "__main__":

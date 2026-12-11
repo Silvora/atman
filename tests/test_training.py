@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.pretraining.tokenization import run as tokenize
 from src.pretraining.training import TokenBlocks, atomic_save, load_inputs, sha256_file, train, validate_config
+from src.training_config import PRETRAIN_CONFIG, load_config
 
 
 class TrainingTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class TrainingTests(unittest.TestCase):
         cls.temporary.cleanup()
 
     def config(self, name, **overrides):
-        value = json.loads((ROOT / "configs/pretrain_s.json").read_text())
+        value = load_config(ROOT / PRETRAIN_CONFIG, "s")
         value.pop("checkpoint_percentages", None)
         value.update(data_dir=str(self.root / "tokens"), tokenizer_path=str(self.root / "tokenizer/tokenizer.json"),
                      output_dir=str(self.root / name), log_dir=str(self.root / (name + "-logs")),
@@ -144,7 +145,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual((result["step"], result["tokens_seen"]), (1, 64))
         state = torch.load(latest, weights_only=True)
         self.assertEqual(state["progress"], result)
-        logs = sorted(Path(config["log_dir"]).glob("train-*.jsonl"))
+        logs = sorted(Path(config["log_dir"]).glob("fresh-run_*.jsonl"))
         self.assertEqual(len(logs), 2)
         first_events = [json.loads(log.read_text().splitlines()[0]) for log in logs]
         self.assertEqual([(r["event"], r["step"]) for r in first_events], [("start", 0), ("start", 0)])
@@ -192,13 +193,15 @@ class TrainingTests(unittest.TestCase):
         # 每个 epoch 的五个窗口分成 4 + 1；最后一批只有一个 rank 拿到真实样本。
         model = dict(num_layers=1, hidden_size=32, intermediate_size=48, num_heads=4,
                      vocab_size=8192, rope_theta=10000.0, norm_eps=1e-6)
-        options = dict(model=model, batch_size=1, gradient_accumulation=4, cpu_threads=1)
+        options = dict(model=model, model_size="m", batch_size=1, gradient_accumulation=4, cpu_threads=1)
         reference_path, ref_config = self.config("single-worker", **options)
         distributed_path, config = self.config("two-workers", **options)
         self.execute(reference_path)
 
+        settings = {key: value for key, value in config.items() if key != "model_size"}
+        distributed_path.write_text(json.dumps({"m": settings}))
         command = [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc-per-node=2",
-                   "--module", "src.pretraining.pretrain", "--config", str(distributed_path)]
+                   "--module", "src.pretraining.pretrain", "--config", str(distributed_path), "--model", "m"]
         run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=90,
                              env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

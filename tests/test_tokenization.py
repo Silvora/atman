@@ -108,6 +108,7 @@ class TokenizationTests(unittest.TestCase):
     def test_new_build_preserves_previous_outputs_until_publish(self):
         first = self.execute()
         encoded = self.root / "tokens"
+        first_dir = encoded.resolve()
         old = (encoded / "manifest.json").read_bytes()
         self.config["tokenizer_training_bytes"] = 20
         with self.assertRaisesRegex(ValueError, "未达到"):
@@ -121,22 +122,23 @@ class TokenizationTests(unittest.TestCase):
         second = self.execute()
         self.assertEqual(second["vocab_size"], 600)
         self.assertNotEqual(second["tokenizer_sha256"], first["tokenizer_sha256"])
-        archives = list(self.root.glob("tokens.previous-*"))
-        self.assertEqual(len(archives), 1)
-        self.assertEqual((archives[0] / "manifest.json").read_bytes(), old)
+        self.assertEqual(len(list(self.root.glob("tokens_*"))), 2)
+        self.assertNotEqual(encoded.resolve(), first_dir)
+        self.assertEqual((first_dir / "manifest.json").read_bytes(), old)
         self.assertEqual(sha256_file(self.root / "tokenizer/tokenizer.json"), second["tokenizer_sha256"])
 
     def test_interrupted_publish_restores_previous_outputs(self):
         manifest = self.execute()
-        old_rename = Path.rename
+        old_replace = Path.replace
+        destination = self.root.resolve() / "tokens"
 
-        def rename(path, target):
-            if path.name.startswith(".tokens.building-") and target == self.root / "tokens":
+        def replace(path, target):
+            if path.name == "new" and target == destination:
                 raise OSError("publish failed")
-            return old_rename(path, target)
+            return old_replace(path, target)
 
         self.config["vocab_size"] = 600
-        with patch.object(Path, "rename", new=rename), self.assertRaisesRegex(OSError, "publish failed"):
+        with patch.object(Path, "replace", new=replace), self.assertRaisesRegex(OSError, "publish failed"):
             self.execute()
         self.assertEqual(json.loads((self.root / "tokens/manifest.json").read_bytes()), manifest)
         self.assertEqual(sha256_file(self.root / "tokenizer/tokenizer.json"), manifest["tokenizer_sha256"])

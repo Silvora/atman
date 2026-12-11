@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.alignment.coverage_general import daily_dialogues, kbqa_rows
-from src.alignment.multitask_expand import qualified_rows
+from src.alignment.sources.dialogue import daily_dialogues, kbqa_rows
+from src.alignment.sft.build_multitask import qualified_rows
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 

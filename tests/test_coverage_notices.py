@@ -1,6 +1,6 @@
 import unittest
 
-from src.alignment.coverage_notices import event_example, macao_example, macao_record, plain
+from src.alignment.sources.notices import event_example, macao_example, macao_record, plain
 
 
 class NoticeTests(unittest.TestCase):

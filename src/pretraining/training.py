@@ -22,6 +22,7 @@ from tokenizers import Tokenizer
 
 from ..model import AtmanLM, ModelConfig
 from ..run_directory import fresh_output_directory
+from ..training_config import load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -228,17 +229,17 @@ def samples(model, tokenizer, config, device, autocast):
     return result
 
 
-def train(config_path, *, steps_this_run=None):
-    config = json.loads(project_path(config_path).read_text(encoding="utf-8"))
+def train(config_path, *, model_size="s", steps_this_run=None):
+    config_path = project_path(config_path)
+    config = load_config(config_path, model_size)
     validate_config(config)
     if steps_this_run is not None and steps_this_run <= 0:
         raise ValueError("本次更新步数必须为正")
     model_config = ModelConfig.from_pretrain_config(config)
     output = project_path(config["output_dir"])
-    inputs = (project_path(config_path), project_path(config["data_dir"]), project_path(config["tokenizer_path"]))
+    inputs = (config_path, project_path(config["data_dir"]), project_path(config["tokenizer_path"]))
     if any(path.resolve().is_relative_to(output.resolve()) for path in inputs):
         raise ValueError("训练输出目录不能包含配置、编码数据或分词器")
-    latest = output / "latest.pt"
     rank = int(os.environ.get("RANK", 0))
     world_size = int(os.environ.get("WORLD_SIZE", 1))
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
@@ -271,10 +272,10 @@ def train(config_path, *, steps_this_run=None):
     if distributed:
         dist.init_process_group("nccl" if use_cuda else "gloo")
     try:
-        with fresh_output_directory(output) if rank == 0 else nullcontext():
+        with fresh_output_directory(output) if rank == 0 else nullcontext(output) as run_output:
             if distributed:
                 dist.barrier(device_ids=[local_rank] if use_cuda else None)
-            progress = _run(config, model_config, output, latest, blocks, manifest, manifest_hash,
+            progress = _run(config, model_config, run_output, run_output / "latest.pt", blocks, manifest, manifest_hash,
                             tokenizer, device, autocast, bf16, total_steps, steps_this_run,
                             rank, world_size)
             if distributed:
@@ -310,7 +311,7 @@ def _run(config, model_config, output, latest, blocks, manifest, manifest_hash,
         write_json(output / "data_manifest.json", manifest)
         shutil.copyfile(project_path(config["tokenizer_path"]), output / "tokenizer.json")
     logs = project_path(config["log_dir"])
-    log_path = logs / f"train-{time.time_ns()}.jsonl"
+    log_path = logs / f"{output.name}.jsonl"
     if primary:
         logs.mkdir(parents=True, exist_ok=True)
         print(f"模型 {config['model_size'].upper()}：{sum(p.numel() for p in model.parameters()):,} 参数；设备 {device}；world_size={world_size}；精度 {environment['precision']}", flush=True)

@@ -1,0 +1,88 @@
+{
+  "s": {
+    "model": {
+      "num_layers": 8,
+      "hidden_size": 512,
+      "intermediate_size": 1408,
+      "num_heads": 8,
+      "vocab_size": 8192,
+      "rope_theta": 10000.0,
+      "norm_eps": 1e-06
+    },
+    "data_dir": "data/tokenized/pretrain",
+    "tokenizer_path": "outputs/tokenizer/tokenizer.json",
+    "output_dir": "outputs/checkpoints/pretrain_s",
+    "log_dir": "outputs/logs/pretrain_s",
+    "device": "auto",
+    "sequence_length": 512,
+    "batch_size": 8,
+    "gradient_accumulation": 2,
+    "epochs": 2,
+    "max_steps": null,
+    "learning_rate": 0.0003,
+    "min_learning_rate": 3e-05,
+    "warmup_ratio": 0.01,
+    "weight_decay": 0.1,
+    "max_grad_norm": 1.0,
+    "checkpoint_percentages": [
+      10,
+      25,
+      50,
+      75,
+      100
+    ],
+    "eval_interval": 10000,
+    "eval_batches": 5,
+    "sample_tokens": 32,
+    "sample_prompts": [
+      "春天到了，",
+      "学习一门新知识时，",
+      "人工智能是一种"
+    ],
+    "seed": 42,
+    "cpu_threads": 4
+  },
+  "m": {
+    "model": {
+      "num_layers": 12,
+      "hidden_size": 768,
+      "intermediate_size": 2048,
+      "num_heads": 12,
+      "vocab_size": 8192,
+      "rope_theta": 10000.0,
+      "norm_eps": 1e-06
+    },
+    "data_dir": "data/tokenized/pretrain",
+    "tokenizer_path": "outputs/tokenizer/tokenizer.json",
+    "output_dir": "outputs/checkpoints/pretrain_m",
+    "log_dir": "outputs/logs/pretrain_m",
+    "device": "auto",
+    "sequence_length": 512,
+    "batch_size": 8,
+    "gradient_accumulation": 2,
+    "epochs": 2,
+    "max_steps": null,
+    "learning_rate": 0.0003,
+    "min_learning_rate": 3e-05,
+    "warmup_ratio": 0.01,
+    "weight_decay": 0.1,
+    "max_grad_norm": 1.0,
+    "checkpoint_percentages": [
+      10,
+      25,
+      50,
+      75,
+      100
+    ],
+    "eval_interval": 10000,
+    "eval_batches": 5,
+    "sample_tokens": 32,
+    "sample_prompts": [
+      "春天到了，",
+      "学习一门新知识时，",
+      "人工智能是一种"
+    ],
+    "seed": 42,
+    "cpu_threads": 4
+  }
+}

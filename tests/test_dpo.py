@@ -1,4 +1,3 @@
-import json
 import math
 from pathlib import Path
 import unittest
@@ -6,7 +5,8 @@ import unittest
 import numpy as np
 import torch
 
-from src.alignment.dpo_train import completion_logps, dpo_terms, pair_batch
+from src.alignment.dpo.train import completion_logps, dpo_terms, pair_batch
+from src.training_config import DPO_CONFIG, PRETRAIN_CONFIG, SFT_CONFIG, load_config
 
 
 class NextTokenTable(torch.nn.Module):
@@ -26,18 +26,18 @@ class DPOTests(unittest.TestCase):
         self.rows = [(np.array([1, 4]), np.array([3, 7]), np.array([2, 5, 7]))]
 
     def test_each_model_uses_its_own_sft_checkpoints(self):
-        configs = Path(__file__).resolve().parents[1] / "configs"
+        root = Path(__file__).resolve().parents[1]
         outputs = set()
         for size in ("s", "m"):
             with self.subTest(size=size):
-                general = json.loads((configs / f"sft_{size}.json").read_text())
-                multitask = json.loads((configs / f"sft_multitask_{size}.json").read_text())
-                dpo = json.loads((configs / f"dpo_{size}.json").read_text())
-                self.assertEqual(multitask["model_size"], size)
+                pretrain = load_config(root / PRETRAIN_CONFIG, size)
+                sft = load_config(root / SFT_CONFIG, size)
+                dpo = load_config(root / DPO_CONFIG, size)
+                self.assertEqual(sft["model_size"], size)
                 self.assertEqual(dpo["model_size"], size)
-                self.assertEqual(Path(multitask["parent_checkpoint"]), Path(general["output_dir"]) / "best.pt")
-                self.assertEqual(Path(dpo["parent_checkpoint"]), Path(multitask["output_dir"]) / "best.pt")
-                for config in (general, multitask, dpo):
+                self.assertEqual(Path(sft["parent_checkpoint"]), Path(pretrain["output_dir"]) / "best.pt")
+                self.assertEqual(Path(dpo["parent_checkpoint"]), Path(sft["output_dir"]) / "best.pt")
+                for config in (pretrain, sft, dpo):
                     self.assertNotIn(config["output_dir"], outputs)
                     outputs.add(config["output_dir"])
 

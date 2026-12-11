@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.alignment.coverage_lookup import (DISTINGUISH, ORDER, NUMBER, ner_tasks, ordinal, rail_codes, table_tasks)
+from src.alignment.sources.structured import (DISTINGUISH, ORDER, NUMBER, ner_tasks, ordinal, rail_codes, table_tasks)
 
 
 class TestLookupCoverage(unittest.TestCase):

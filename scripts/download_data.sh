@@ -9,12 +9,20 @@ fail() {
 
 usage() {
     printf '%s\n' 'bash scripts/download_data.sh          下载 TinyBrain 预训练及配套数据' \
-                   'bash scripts/download_data.sh --sft    下载并校验多任务 SFT 公开训练语料及留出文件'
+                   'bash scripts/download_data.sh --sft    下载并校验多任务 SFT 公开训练语料及留出文件' \
+                   'bash scripts/download_data.sh --sft-public    下载专项 SFT 补充语料' \
+                   'bash scripts/download_data.sh --sft-comparison    下载 M 专项对照所需公开记录' \
+                   'bash scripts/download_data.sh --sft-posttrain     下载 MiniMind 和 TinyBrain 后训练补充语料' \
+                   'bash scripts/download_data.sh --rl    下载强化学习的公开数学题和题面去重所需评测数据'
 }
 
 case "$#:${1:-}" in
     0:) profile=pretrain ;;
     1:--sft) profile=sft ;;
+    1:--sft-public) profile=sft-public ;;
+    1:--sft-comparison) profile=sft-comparison ;;
+    1:--sft-posttrain) profile=sft-posttrain ;;
+    1:--rl) profile=rl ;;
     1:--help|1:-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -31,7 +39,46 @@ FILES=(
     "$RAW/sft_heldout.parquet|3077275|a67c6424ea9c43fc466d4d249b270e1f3b9a98144aa882cb1769b8bcf4eef1f0|$TINYBRAIN/posttrain/sft_heldout.parquet"
     "$RAW/eval_tasks.parquet|478000|d78b9105a59428b4d3b97df78ea2f4ce4ea10eafbdb7a02a03a6c708637b07b8|$TINYBRAIN/posttrain/eval_tasks.parquet"
 )
-if [[ $profile == pretrain ]]; then
+if [[ $profile == rl ]]; then
+    APE210K=52c52ebb517fdcd3dc69e908cc45f8bb0a121094
+    FILES=(
+        "${FILES[@]:1}"
+        "$RAW/ape210k_valid.jsonl|1955771|4dd04177b44ba930d4a318934fe8c0de9fb2c510825a27dd2129280c1a2a5df1|https://cdn.jsdelivr.net/gh/Chenny0808/ape210k@$APE210K/data/valid.ape.json|https://raw.githubusercontent.com/Chenny0808/ape210k/$APE210K/data/valid.ape.json"
+    )
+elif [[ $profile == sft-posttrain ]]; then
+    MINIMIND_MS=https://www.modelscope.cn/datasets/gongjy/minimind_dataset/resolve/74aad49fa4443e7ed640d44bc4e9c7d1fe71ada5
+    MINIMIND_HF=https://huggingface.co/datasets/jingyaogong/minimind_dataset/resolve/312afb4f76391145c6902f765bb51691c09a12f5
+    FILES=(
+        "$RAW/minimind_agent_rl_math.jsonl|18372683|5f2f6f8e90d8d5c698561b7540ec8b4bc8cb0a568e329cd4e7fc4d378ccd60cb|$MINIMIND_MS/agent_rl_math.jsonl|$MINIMIND_HF/agent_rl_math.jsonl"
+        "$RAW/tinybrain_rl_small.parquet|30093055|7c38d48705a3f2a2d82a0b9b0364c5ac6a501faf5a98992d4b24bbc192745b94|$TINYBRAIN/posttrain/rl_small.parquet"
+    )
+elif [[ $profile == sft-public ]]; then
+    CQIA=m-a-p/COIG-CQIA/resolve/8b55868c6168adf86c30e7ca0f782cca1c514297
+    GITHUB=https://raw.githubusercontent.com
+    CDN=https://cdn.jsdelivr.net/gh
+    BAIDU=https://dataset-bj.cdn.bcebos.com/qianyan
+    RISA=terryqj0107/RiSAWOZ
+    REV=1e2d3be2b25a0540519db1664a172d85ddd62b29
+    RISA_FILE=RiSAWOZ-data/task5-data-Unified-generative-ellipsis-and-coreference-resolution.zip
+    REWRITE=liu-nlper/dialogue-utterance-rewriter
+    REWRITE_REV=3e0289d12e9bbfe1fb350f2b7377efd732dc2896
+    FILES=(
+        "$RAW/dureader_robust-data.tar.gz|20518631|99bed9ced8995df1c89b9789f890c27a13b4650a56b4d973907cc28da8bd9f0f|$BAIDU/dureader_robust-data.tar.gz"
+        "$RAW/duee_1_0.zip|5613463|15c45b64cdbc2da61386993db2567fb4004ad76a490a00d0e880b9d16ad599dd|$BAIDU/DuEE_1_0.zip"
+        "$RAW/risawoz_rewrite.zip|6507944|9ea1107e1503e9f6adcf62d593880b53405f269e5212a2d4585210738cd79991|$CDN/$RISA@$REV/$RISA_FILE|$GITHUB/$RISA/$REV/$RISA_FILE"
+        "$RAW/dialogue_rewrite_train.txt|1879801|8488a3381349f5c9fef5bc860d078621daee60bc1be61d8190ab3ac5f4c71634|$CDN/$REWRITE@$REWRITE_REV/data/train.txt|$GITHUB/$REWRITE/$REWRITE_REV/data/train.txt"
+        "$RAW/cqia_10why.jsonl|242877|e72938fdeba6409103e7dc3dae49af38db7828a13873f0cff54d941d231003ac|https://hf-mirror.com/datasets/$CQIA/wiki/10why_final.jsonl|https://huggingface.co/datasets/$CQIA/wiki/10why_final.jsonl"
+        "$RAW/cqia_wikihow.jsonl|11519024|ec172b8616c589bc28b5be5c77ae4b0659e401184848127517bc8352497d57ca|https://hf-mirror.com/datasets/$CQIA/wikihow/wikihow.jsonl|https://huggingface.co/datasets/$CQIA/wikihow/wikihow.jsonl"
+        "$RAW/cqia_zhihu.jsonl|7364243|3263b3c24c94bdb6ad3b9b547594aa1b5c4d3786fa456780c893af28ca86ab20|https://hf-mirror.com/datasets/$CQIA/zhihu/zhihu_score9.0-10_clean_v10.jsonl|https://huggingface.co/datasets/$CQIA/zhihu/zhihu_score9.0-10_clean_v10.jsonl"
+        "$RAW/cqia_classical_translation.jsonl|649287|3c4bac0833cb3cc782e253b755a35662d7011a1a58a2376d0276b492d2e2c7d6|https://hf-mirror.com/datasets/$CQIA/chinese_traditional/translate_classical_chinese.jsonl|https://huggingface.co/datasets/$CQIA/chinese_traditional/translate_classical_chinese.jsonl"
+    )
+elif [[ $profile == sft-comparison ]]; then
+    RETAIL=ygan/Chinese-Ambiguous-Reference
+    RETAIL_REV=3fe3a42233571914ee4a5ccaec3f3af97966d9c9
+    FILES=(
+        "$RAW/chinese_ambiguous_reference.json|2185303|36631734421c1b892b30e9f7298ab1f29bfc1de5ccc59fe14bbc91a1256377fe|https://cdn.jsdelivr.net/gh/$RETAIL@$RETAIL_REV/All%20Conversation.json|https://raw.githubusercontent.com/$RETAIL/$RETAIL_REV/All%20Conversation.json"
+    )
+elif [[ $profile == pretrain ]]; then
     FILES=("$RAW/pretrain_mini.parquet|10303014056|146dfc88175351516e82c5d3205a3f0928ce6cc9758bb12a30ddff45897e7949|$TINYBRAIN/pretrain_mini.parquet" "${FILES[@]}")
 else
     MS=https://www.modelscope.cn/datasets
@@ -190,5 +237,35 @@ done
 printf '全部 %s 个文件已通过大小与 SHA-256 校验。\n' "${#FILES[@]}"
 
 if [[ $profile == sft ]]; then
-    (cd -- "$PROJECT_ROOT" && python -m src.alignment.coverage_notices --download)
+    (cd -- "$PROJECT_ROOT" && python -m src.alignment.sources.notices --download)
+fi
+
+if [[ $profile == sft-comparison ]]; then
+    fetch_snapshot() {
+        local target="$PROJECT_ROOT/$RAW/$1" url="$2" staged
+        if [[ -s "$target" ]]; then
+            printf '复用快照：%s\n' "$target"
+            return
+        fi
+        staged=$(mktemp "$target.XXXXXX")
+        if curl --fail --location --show-error --silent --retry 2 --max-time 45 \
+                --proto '=https' --proto-redir '=https' --output "$staged" "$url" && [[ -s "$staged" ]]; then
+            # 只发布首次成功下载的快照，避免并发重跑更新评测记录。
+            if ! ln -- "$staged" "$target" && [[ ! -s "$target" ]]; then
+                rm -f -- "$staged"
+                fail "无法保存快照：$target"
+            fi
+            rm -f -- "$staged"
+            printf '已保存快照：%s\n' "$target"
+        else
+            rm -f -- "$staged"
+            fail "下载快照失败：$url"
+        fi
+    }
+    fetch_snapshot hk_edb_school_locations.csv \
+        'https://www.edb.gov.hk/attachment/en/student-parents/sch-info/sch-search/sch-location-info/SCH_LOC_EDB.csv'
+    fetch_snapshot hk_td_park_snapshot.json \
+        'https://portal.csdi.gov.hk/server/rest/services/common/td_rcd_1638948197838_85279/FeatureServer/0/query?f=json&outFields=OBJECTID,park_id,name_sc,displayAddress_sc,district_sc,opening_status,height&resultRecordCount=2000&returnGeometry=false&where=1%3D1'
+    fetch_snapshot hkpl_computer_snapshot.json \
+        'https://sls.hkpl.gov.hk/api/cfm-admin-service/open-api/library/selectLibraryPageInfoForPSI?language=zh-CN&reqPage=1&sizePerPage=9999'
 fi

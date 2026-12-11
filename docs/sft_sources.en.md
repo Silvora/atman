@@ -2,7 +2,7 @@
 
 [中文](sft_sources.md) · English
 
-S and M share one multitask SFT corpus across 22 tasks. It combines public dialogues, human-written questions and answers, and extraction and recall examples derived from upstream annotations. Training mixes batches from this Parquet and the general SFT cache. [Training guide](sft.en.md)
+S and M share a base multitask SFT corpus across 22 tasks. It combines public dialogues, human-written questions and answers, and extraction and recall examples derived from upstream annotations. Training mixes batches from the selected multitask Parquet and the general SFT cache. [Training guide](sft.en.md)
 
 ## Download and build
 
@@ -12,17 +12,17 @@ For a first build, prepare the MiniMind training split. The cleaner uses seed 42
 
 ```bash
 bash scripts/download_data.sh --sft
-python -m src.alignment.prepare_minimind
-python -m src.alignment.multitask_data
+python -m src.alignment.sources.minimind
+python -m src.alignment.sft.multitask
 ```
 
-The builder writes `data/raw/sft_multitask_full_zh.parquet`. Each row contains a conversation (`messages`), its task (`task`), its source (`source`) and a reference to the original record (`source_ref`). The builder scans the original training files listed below at their pinned revisions, with no per-task or per-source row limit. [Builder](../src/alignment/multitask_expand.py)
+The builder writes `data/raw/sft_multitask_full_zh.parquet`. Each row contains a conversation (`messages`), its task (`task`), its source (`source`) and a reference to the original record (`source_ref`). The builder scans the original training files listed below at their pinned revisions, with no per-task or per-source row limit. [Builder](../src/alignment/sft/build_multitask.py)
 
 Each adapter extracts independent examples according to its task definition. A conversation can supply several contextual replies, and an annotated slot change can supply a recall question. The adapters choose a rendering for each instance without enumerating every wording, overlapping window or field permutation. Examples must pass the following checks.
 
 - Each conversation ends with a complete user and assistant exchange. The entire conversation must fit in 512 training tokens including the start, role and end markers. Overlength examples are dropped in full.
 - Across all sources and tasks, the builder keeps the first eligible example per complete sequence of user messages. Comparisons apply Unicode NFKC normalization and case folding and remove punctuation and whitespace.
-- Individual prompts are checked against the general SFT validation split, the TinyBrain held-out files and the 40- and 66-question evaluation suites. When an adapter supplies the original prompt or history, it is also checked. The check detects exact matches after normalization. Paraphrases can still overlap. [Filtering rules](../src/alignment/multitask_data.py) · [40 questions](../data/eval/multitask_zh.jsonl) · [66 questions](../data/eval/multitask_22_zh.jsonl)
+- Individual prompts are checked against the general SFT validation split, the TinyBrain held-out files and the 40- and 66-question evaluation suites. When an adapter supplies the original prompt or history, it is also checked. The check detects exact matches after normalization. Paraphrases can still overlap. [Filtering rules](../src/alignment/sft/multitask.py) · [40 questions](../data/eval/multitask_zh.jsonl) · [66 questions](../data/eval/multitask_22_zh.jsonl)
 
 ## Sources and terms of use
 
@@ -83,7 +83,7 @@ For a particular sample, read `source` to identify the file, then use `source_re
 
 ## Coverage and verification
 
-Polite rewrites mainly cover questions and service requests. Some prompts remove greetings or honorifics from the original polite question. Multi-turn revision focuses on local edits that depend on earlier text. Notices include historical Hong Kong event listings and Macao registration and public service changes. Dates and codes refer to the material supplied. Open questions, practical advice and writing examples retain upstream answers, which can contain awkward language and factual errors. [Writing conversion rules](../src/alignment/coverage_writing.py)
+Polite rewrites mainly cover questions and service requests. Some prompts remove greetings or honorifics from the original polite question. Multi-turn revision focuses on local edits that depend on earlier text. Notices include historical Hong Kong event listings and Macao registration and public service changes. Dates and codes refer to the material supplied. Open questions, practical advice and writing examples retain upstream answers, which can contain awkward language and factual errors. [Writing conversion rules](../src/alignment/sources/writing.py)
 
 Run this read-only check from the repository root to compare the rows with the embedded manifest.
 
@@ -103,4 +103,15 @@ assert len(counts) == 22 and dict(counts) == manifest["counts"]
 for task, rows in counts.most_common():
     print(f"{task}  {rows:,}")
 PYTHON
+```
+
+## Public sources for multitask SFT
+
+The publicly sourced base corpus contains 1,295,897 examples across the original 22 tasks and four additional tasks. The latest build adds 79,914 examples in nine tasks from DuReader Robust, DuEE 1.0, RiSAWOZ, the published ACL 2019 dialogue rewriting train split, and COIG-CQIA. Each source reference identifies an upstream question, record, dialogue turn, or file and line. Per-task counts and source breakdowns are stored in the Parquet metadata under `specialty_public_manifest`. [Counts and upstream links](sft_sources.md#专项训练公开语料底表)
+
+With the existing `data/processed/alignment/specialty.parquet`, download and rebuild the expanded dataset as follows.
+
+```bash
+bash scripts/download_data.sh --sft-public
+python -m src.alignment.sft.specialty
 ```

@@ -16,6 +16,7 @@ from filelock import FileLock, Timeout
 import numpy as np
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
+from ..run_directory import output_alias_target, publish_run_outputs, run_timestamp, timestamped_output
 from .data import SPECIAL_TOKENS, SPLITS, iter_documents, prepare_documents, sha256_file
 
 
@@ -118,35 +119,28 @@ def encode_corpus(database: Path, tokenizer: Tokenizer, destination: Path) -> di
     return records
 
 
-def publish_outputs(paths: dict, staging: dict) -> None:
-    # 先移开旧 manifest，最后才发布新 manifest，避免让读者误认中间状态已完成。
+def publish_outputs(paths: dict, staging: dict, stamp: str) -> None:
+    # 最后切换编码目录，预训练从其中读取 manifest。
     order = ("processed_dir", "tokenizer_dir", "tokenized_dir")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    backups = {key: path.with_name(f"{path.name}.previous-{stamp}") for key, path in paths.items()}
-    if any(path.exists() or path.is_symlink() for path in backups.values()):
-        raise FileExistsError("本次分词的归档路径已经存在")
+    outputs = {key: timestamped_output(paths[key], stamp) for key in order}
+    if any(path.exists() or path.is_symlink() for path in outputs.values()):
+        raise FileExistsError("本次分词的时间戳目录已经存在")
     moved = []
-    published = []
     try:
-        for key in reversed(order):
-            if paths[key].exists():
-                paths[key].rename(backups[key])
-                moved.append(key)
         for key in order:
-            staging[key].rename(paths[key])
-            published.append(key)
+            staging[key].rename(outputs[key])
+            moved.append(key)
+        publish_run_outputs({paths[key]: outputs[key] for key in order})
     except BaseException:
-        # 只撤回本进程实际完成的改名。旧数据从始至终均保留在磁盘上。
-        for key in reversed(published):
-            paths[key].rename(staging[key])
         for key in reversed(moved):
-            backups[key].rename(paths[key])
+            outputs[key].rename(staging[key])
         raise
-    for key in moved:
-        print(f"上次分词结果已移至 {backups[key]}", flush=True)
+    for path in outputs.values():
+        print(f"本次分词产物：{path}", flush=True)
 
 
 def run(config_path: Path, project_root: Path) -> dict:
+    stamp = run_timestamp()
     project_root = project_root.resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
     validate_config(config)
@@ -156,11 +150,10 @@ def run(config_path: Path, project_root: Path) -> dict:
     paths = {}
     for key in ("processed_dir", "tokenized_dir", "tokenizer_dir"):
         path = project_root / config[key]
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
-            raise ValueError(f"输出路径必须是目录：{path}")
-        path = path.resolve()
+        path = path.parent.resolve() / path.name
+        output_alias_target(path)
         protected = (source, config_path.resolve(), Path(__file__).resolve())
-        if any(p.is_relative_to(path) for p in protected):
+        if any(p.is_relative_to(path) or p.is_relative_to(path.resolve()) for p in protected):
             raise ValueError("输出目录不能包含原始输入文件、配置或程序")
         if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths.values()):
             raise ValueError("三个输出目录必须互不相同且不能互相嵌套")
@@ -215,7 +208,7 @@ def run(config_path: Path, project_root: Path) -> dict:
         write_json(staging["tokenized_dir"] / "report.json", report)
         # manifest 随最后一个目录发布；没有它，下游不会把半成品当作完整数据。
         write_json(staging["tokenized_dir"] / "manifest.json", manifest)
-        publish_outputs(paths, staging)
+        publish_outputs(paths, staging, stamp)
         print(f"分词完成，实际 token 数：{ {s: files[s]['tokens'] for s in SPLITS} }", flush=True)
         print(f"分词器：{paths['tokenizer_dir'] / 'tokenizer.json'}", flush=True)
         print(f"数据清单：{paths['tokenized_dir'] / 'manifest.json'}", flush=True)

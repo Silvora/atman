@@ -5,10 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.alignment.multitask_data import natural_candidate
-from src.alignment.full_candidates import _minimind_histories
-from src.alignment.multitask_public_structured import labeled_classifications
-from src.alignment.prepare_minimind import write_train
+from src.alignment.sft.multitask import natural_candidate
+from src.alignment.sources.conversation import _minimind_histories
+from src.alignment.sources.conversation import labeled_classifications
+from src.alignment.sources.minimind import write_train
 
 
 class MultitaskDataTest(unittest.TestCase):

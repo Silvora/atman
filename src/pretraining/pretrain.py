@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import sys
 
+from ..training_config import PRETRAIN_CONFIG
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -36,7 +38,7 @@ def select_gpus(args):
         # exec 让后台 PID 直接成为 torchrun 进程，子进程从 LOCAL_RANK 读取设备。
         command = [sys.executable, "-m", "torch.distributed.run", "--standalone",
                    f"--nproc-per-node={len(args.gpus)}", "--module", "src.pretraining.pretrain",
-                   "--config", str(args.config)]
+                   "--config", str(args.config), "--model", args.model]
         if args.steps is not None:
             command.extend(["--steps", str(args.steps)])
         os.execvpe(sys.executable, command, os.environ)
@@ -44,7 +46,8 @@ def select_gpus(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Atman 预训练（在 conda atman 环境运行）")
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/pretrain_s.json")
+    parser.add_argument("--config", type=Path, default=ROOT / PRETRAIN_CONFIG)
+    parser.add_argument("--model", choices=("s", "m"), default="s", help="选择预训练的模型规格")
     parser.add_argument("--gpus", type=gpu_ids, metavar="ID[,ID...]",
                         help="CUDA 显卡编号，例如 --gpus 1 单卡、--gpus 0,1 双卡；默认由配置选择设备")
     parser.add_argument("--steps", type=int, help="本次从第 0 步开始最多训练多少次更新，使用配置的学习率计划")
@@ -56,7 +59,7 @@ def main():
             select_gpus(args)
         from .training import train
 
-        train(args.config, steps_this_run=args.steps)
+        train(args.config, model_size=args.model, steps_this_run=args.steps)
     except (ValueError, FileNotFoundError, FileExistsError, RuntimeError) as exc:
         parser.exit(1, f"错误：{exc}\n")
 

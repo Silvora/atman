@@ -12,8 +12,8 @@ import pyarrow.parquet as pq
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.alignment.targeted_data import load_targeted
-from src.alignment.targeted_training import training_steps
+from src.alignment.data import load_targeted
+from src.alignment.sft.training import training_steps
 from src.pretraining.data import SPECIAL_TOKENS
 
 
@@ -77,13 +77,13 @@ class TargetedDataTests(unittest.TestCase):
         self.assertEqual(first[0][1][-2].item(), self.ids["old"])
         self.assertEqual(changed[0][1][-2].item(), self.ids["new"])
 
-    def test_passes_and_legacy_steps(self):
-        config = {"target_every": 2, "global_batch_size": 16, "target_passes": 1}
-        self.assertEqual(training_steps(config, 17), 4)
-        self.assertEqual(training_steps(dict(config, target_passes=2), 17), 6)
+    def test_epochs_and_legacy_budgets(self):
+        config = {"target_every": 2, "global_batch_size": 16}
+        self.assertEqual(training_steps(dict(config, epochs=1), 17), 4)
+        self.assertEqual(training_steps(dict(config, epochs=2), 17), 6)
+        self.assertEqual(training_steps(dict(config, target_passes=1), 17), 4)
         with self.assertRaises(ValueError):
-            training_steps(dict(config, steps=10), 17)
-        del config["target_passes"]
+            training_steps(dict(config, epochs=1, steps=10), 17)
         self.assertEqual(training_steps(dict(config, steps=10), 17), 10)
 
 

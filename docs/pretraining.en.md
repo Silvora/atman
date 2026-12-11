@@ -47,7 +47,7 @@ The script runs in the background and prints a `tail -f` command. Wait until the
 | `outputs/tokenizer/tokenizer.json` | Tokenizer for encoding and inference |
 | `data/tokenized/pretrain/` | `train.bin`, `validation.bin`, `test.bin` and a `manifest.json` with counts and checksums |
 
-S and M read the existing tokenizer and encoded corpus directly. Running the tokenizer command again cleans the corpus, trains the vocabulary, and encodes the documents from scratch. The previous outputs remain available during the build. On success, the old directories are renamed with a common `.previous-<timestamp>` suffix, and the new outputs are published at the configured paths. A rebuild requires space for another set of processed and encoded data.
+S and M read the existing tokenizer and encoded corpus directly. Running the tokenizer command again cleans the corpus, trains the vocabulary, and encodes the documents from scratch. The log and the three output directories share one UTC timestamp suffix. On success, the configured paths point to the new outputs. A rebuild requires space for another set of processed and encoded data.
 
 ## 3. Pick a model and train it
 
@@ -56,7 +56,7 @@ S and M read the existing tokenizer and encoded corpus directly. Running the tok
 | S | 8 | 512 | 1,408 | 8 | 29,893,120 | 512 tokens |
 | M | 12 | 768 | 2,048 | 12 | 91,245,312 | 512 tokens |
 
-Both sizes use causal multi-head self-attention, RoPE, RMSNorm and SwiGLU. The input embedding and output projection share weights, counted once in the table. [Model implementation](../src/model.py) · [S configuration](../configs/pretrain_s.json) · [M configuration](../configs/pretrain_m.json)
+Both sizes use causal multi-head self-attention, RoPE, RMSNorm and SwiGLU. The input embedding and output projection share weights, counted once in the table. [Model implementation](../src/model.py) · [Pretraining configuration](../configs/pretrain.json)
 
 Set `MODEL=s` or `MODEL=m` in your shell. The script uses the active environment’s CUDA build of PyTorch and single-node distributed data parallel training when multiple GPUs are selected.
 
@@ -76,7 +76,7 @@ The script prints the background PID and a command to follow the log. Detailed m
 | `outputs/checkpoints/pretrain_{s,m}/latest.pt` | Most recent model and update count saved during this run |
 | `best.pt` in the same directory | Weights with the lowest validation loss among saved checkpoints, used for text completion and general SFT |
 
-To stop training, run `kill PID` with the number printed by the script. When you rerun training for that size, the trainer renames the existing nonempty checkpoint directory to `<original-name>.previous-<timestamp>` alongside the new run. The new checkpoints use the configured path. Both runs can use the same encoded corpus.
+To stop training, run `kill PID` with the number printed by the script. Each training run writes checkpoints to `pretrain_<size>_<UTC timestamp>/`. After a successful run, the configured path points to that run. Open the timestamped directory directly to read intermediate checkpoints.
 
 ## 4. Test text completion and read validation metrics
 

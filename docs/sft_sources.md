@@ -2,7 +2,7 @@
 
 中文 · [English](sft_sources.en.md)
 
-S 和 M 共用同一份专项 SFT 语料，覆盖 22 类任务。语料组合公开对话、人工问答和依据上游标注构造的摘录与状态查询。训练时，专项 Parquet 和通用 SFT 缓存混合采样。[训练步骤](sft.md)
+S 和 M 共用覆盖 22 类任务的基础专项 SFT 语料。语料组合公开对话、人工问答和依据上游标注构造的摘录与状态查询。训练时，专项 Parquet 和通用 SFT 缓存混合采样。[训练步骤](sft.md)
 
 ## 下载和构建
 
@@ -12,17 +12,17 @@ S 和 M 共用同一份专项 SFT 语料，覆盖 22 类任务。语料组合公
 
 ```bash
 bash scripts/download_data.sh --sft
-python -m src.alignment.prepare_minimind
-python -m src.alignment.multitask_data
+python -m src.alignment.sources.minimind
+python -m src.alignment.sft.multitask
 ```
 
-成品为 `data/raw/sft_multitask_full_zh.parquet`。每条包含对话 `messages`、任务 `task`、来源 `source` 和原文定位 `source_ref`。构建器扫描下表固定版本的原始训练文件，每个任务和来源均无条数上限。[构建实现](../src/alignment/multitask_expand.py)
+成品为 `data/raw/sft_multitask_full_zh.parquet`。每条包含对话 `messages`、任务 `task`、来源 `source` 和原文定位 `source_ref`。构建器扫描下表固定版本的原始训练文件，每个任务和来源均无条数上限。[构建实现](../src/alignment/sft/build_multitask.py)
 
 每个来源按任务定义提取独立实例。例如，一段日常对话可以提供多个有上下文的回复，一个有标注的槽值变更可以提供一道追忆题。同一事实的不同模板、重叠窗口和字段排列不会穷举。成品保留通过以下检查的样本。
 
 - 训练对话以完整的一问一答结束。按训练分词器计算，整段对话连同起始、角色、结束标记最多 512 token，超长样本整条排除。
 - 跨任务、跨来源按完整用户消息序列去重，保留第一条合格记录。比对前对文本做 Unicode NFKC 归一化、大小写折叠并移除标点和空白。
-- 逐条检查提示是否命中通用 SFT 验证集、TinyBrain 留出文件以及 40 题和 66 题评测集。转换样本有原题或原始历史时也检查这些字段。该检查能检出归一化后相同的题面，语义相近的改写仍可能保留。[过滤规则](../src/alignment/multitask_data.py) · [40 题](../data/eval/multitask_zh.jsonl) · [66 题](../data/eval/multitask_22_zh.jsonl)
+- 逐条检查提示是否命中通用 SFT 验证集、TinyBrain 留出文件以及 40 题和 66 题评测集。转换样本有原题或原始历史时也检查这些字段。该检查能检出归一化后相同的题面，语义相近的改写仍可能保留。[过滤规则](../src/alignment/sft/multitask.py) · [40 题](../data/eval/multitask_zh.jsonl) · [66 题](../data/eval/multitask_22_zh.jsonl)
 
 ## 来源和使用条件
 
@@ -83,7 +83,7 @@ python -m src.alignment.multitask_data
 
 ## 样本覆盖和核查
 
-礼貌改写主要来自问句和服务请求，有些输入从原始礼貌问句中去掉了问候语或敬称。多轮修改主要覆盖依赖前文的局部编辑。通知写作包含香港节目安排、澳门报名和服务变更等历史档案。号码与日期以题中材料为准。开放问答、实用建议和写作沿用上游回答，可能包含病句或事实错误。[写作转换规则](../src/alignment/coverage_writing.py)
+礼貌改写主要来自问句和服务请求，有些输入从原始礼貌问句中去掉了问候语或敬称。多轮修改主要覆盖依赖前文的局部编辑。通知写作包含香港节目安排、澳门报名和服务变更等历史档案。号码与日期以题中材料为准。开放问答、实用建议和写作沿用上游回答，可能包含病句或事实错误。[写作转换规则](../src/alignment/sources/writing.py)
 
 从仓库根目录运行以下命令，核对实际行数与文件内清单。
 
@@ -103,4 +103,54 @@ assert len(counts) == 22 and dict(counts) == manifest["counts"]
 for task, rows in counts.most_common():
     print(f"{task}  {rows:,}")
 PYTHON
+```
+
+## 专项训练公开语料底表
+
+共享专项数据的公开语料底表 `data/processed/alignment/specialty_public.parquet` 含 **1,295,897 条**。本次新增 79,914 条，分布在 9 类任务。其余 17 类继续使用上版条目。表中列出的原有来源是各类旧版用量最高的两个。完整来源、计数与下载文件哈希写在 Parquet 的 `specialty_public_manifest` 中。
+
+| 任务 | 上一版 | 本次新增 | 当前条数 | 主要原有来源 |
+| --- | ---: | ---: | ---: | --- |
+| JSON结构化 | 10,103 | 11,633 | 21,736 | `cluener2020`、`cmrc2018` |
+| 信息分类 | 50,071 | 0 | 50,071 | `firefly_classification` |
+| 信息摘要 | 37,052 | 0 | 37,052 | `firefly`、`belle_train_2m_cn` |
+| 信息更新与实体辨别 | 12,212 | 0 | 12,212 | `msra_train`、`risawoz` |
+| 其他中文问答 | 22,097 | 12 | 22,109 | `nlpcc_kbqa` |
+| 写作与表达 | 137,554 | 0 | 137,554 | `firefly`、`belle_train_2m_cn` |
+| 区分相近编号 | 32,896 | 0 | 32,896 | `public_notice_records.jsonl`、`cn_rail_lines.json` |
+| 号码提取 | 48,211 | 1 | 48,212 | `cn_statistical_streets`、`cn_rail_lines` |
+| 基础算术 | 16,557 | 0 | 16,557 | `math23k` |
+| 多轮 JSON 多字段修改 | 8,956 | 0 | 8,956 | `public_notice_records.jsonl`、`tableqa_train_tables.jsonl` |
+| 多轮交流 | 151,622 | 0 | 151,622 | `minimind`、`xdaily_reply` |
+| 多轮修改 | 19,779 | 0 | 19,779 | `fcgec_edits`、`risawoz_request_revision` |
+| 多轮字段追问 | 355 | 10,673 | 11,028 | `annotated_tableqa_train_tables.jsonl` |
+| 多轮编号追问 | 15,848 | 0 | 15,848 | `public_notice_records.jsonl`、`cn_rail_lines.json` |
+| 多轮记忆 | 39,083 | 44,106 | 83,189 | `risawoz`、`crosswoz_recall` |
+| 字段提取 | 10,091 | 1,216 | 11,307 | `cmrc2018`、`cluener2020` |
+| 实用建议 | 37,252 | 0 | 37,252 | `minimind`、`belle_train_2m_cn` |
+| 摘要与标题 | 146,119 | 0 | 146,119 | `belle_train_2m_cn`、`minimind` |
+| 改写润色 | 131,539 | 0 | 131,539 | `belle_train_2m_cn`、`firefly` |
+| 日常交流 | 33,895 | 0 | 33,895 | `xdaily_reply`、`minimind_daily` |
+| 知识解释 | 71,723 | 107 | 71,830 | `xinhua_idiom`、`minimind` |
+| 礼貌改写 | 19,453 | 0 | 19,453 | `risawoz_polite`、`crosswoz_polite` |
+| 翻译 | 85,846 | 293 | 86,139 | `belle_train_2m_cn`、`minimind` |
+| 通知写作 | 11,402 | 0 | 11,402 | `lcsd_event_notice`、`macao_public_notice` |
+| 阅读理解 | 25,139 | 11,873 | 37,012 | `drcd` |
+| 顺序读取 | 41,128 | 0 | 41,128 | `tableqa_train`、`msra_train` |
+
+### 补充语料和原文定位
+
+| 上游数据 | 入选条数 | 原文定位与转换 |
+| --- | ---: | --- |
+| DuReader Robust | 13,090 | 从训练集按问题 ID 查原始中文问句和标注答案。检查答案在给定材料中的字符位置，保留问句和原文摘录。 [作者项目](https://github.com/baidu/DuReader/tree/master/DuReader-Robust) · [论文](https://aclanthology.org/2021.acl-short.120/) |
+| DuEE 1.0 | 11,633 | 按训练行 ID 查原文及事件标注。JSON 中的字段值须与原文对应位置一致。 [下载及任务说明](https://github.com/PaddlePaddle/PaddleNLP/issues/447) |
+| RiSAWOZ 补全标注 | 36,963 | `source_ref` 保存对话 ID 和轮次。附件是公开的任务 5 数据，使用原有的角色回复或前文补全标注，按 CC BY-NC 4.0 使用。 [作者项目](https://github.com/terryqj0107/RiSAWOZ/tree/1e2d3be2b25a0540519db1664a172d85ddd62b29#data-license) |
+| ACL 2019 对话重写训练划分 | 17,816 | 按行号查原始前文、当前话语和人工改写。使用公开复现仓库的训练划分。 [训练文件](https://github.com/liu-nlper/dialogue-utterance-rewriter/blob/3e0289d12e9bbfe1fb350f2b7377efd732dc2896/data/train.txt) · [论文](https://aclanthology.org/P19-1003/) |
+| COIG-CQIA | 412 | 按分文件及行号查人工答复及原版权字段。wikiHow 分文件在本次清洗后入选 0 条。 [作者数据卡](https://huggingface.co/datasets/m-a-p/COIG-CQIA) |
+
+已有 `data/processed/alignment/specialty.parquet` 时，可以单独重建专项数据底表。以下命令只准备语料。
+
+```bash
+bash scripts/download_data.sh --sft-public
+python -m src.alignment.sft.specialty
 ```

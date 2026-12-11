@@ -11,15 +11,21 @@ class RunDirectoryTests(unittest.TestCase):
     def test_live_writer_cannot_be_rotated(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "model"
-            with fresh_output_directory(output):
-                (output / "latest.pt").write_bytes(b"existing weights")
+            with fresh_output_directory(output) as first:
+                (first / "latest.pt").write_bytes(b"existing weights")
                 with self.assertRaises(FileExistsError), fresh_output_directory(output):
                     self.fail("Two processes acquired the same output path")
-                self.assertFalse(list(output.parent.glob("model.previous-*")))
-            with fresh_output_directory(output):
-                self.assertFalse((output / "latest.pt").exists())
-                previous, = output.parent.glob("model.previous-*")
-                self.assertEqual((previous / "latest.pt").read_bytes(), b"existing weights")
+                self.assertFalse(output.exists())
+            self.assertEqual(output.resolve(), first)
+            with fresh_output_directory(output) as second:
+                self.assertEqual(output.resolve(), first)
+                self.assertRegex(second.name, r"^model_\d{8}T\d{12}Z$")
+                (second / "latest.pt").write_bytes(b"new weights")
+            self.assertEqual(output.resolve(), second)
+            self.assertEqual((first / "latest.pt").read_bytes(), b"existing weights")
+            with self.assertRaisesRegex(RuntimeError, "interrupted"), fresh_output_directory(output):
+                raise RuntimeError("interrupted")
+            self.assertEqual(output.resolve(), second)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory locks")
     def test_existing_legacy_writers(self):
@@ -39,3 +45,10 @@ class RunDirectoryTests(unittest.TestCase):
                     self.fail("An active directory lock was ignored")
             finally:
                 os.close(descriptor)
+            (output / "latest.pt").write_bytes(b"legacy")
+            with fresh_output_directory(output) as run:
+                self.assertEqual((output / "latest.pt").read_bytes(), b"legacy")
+                (run / "latest.pt").write_bytes(b"new")
+            archived, = set(output.parent.resolve().glob("model_*")) - {run}
+            self.assertEqual((archived / "latest.pt").read_bytes(), b"legacy")
+            self.assertEqual((output / "latest.pt").read_bytes(), b"new")

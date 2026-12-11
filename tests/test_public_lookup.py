@@ -1,7 +1,7 @@
 import re
 import unittest
 
-from src.alignment.public_lookup import lookup
+from src.alignment.sources.structured import lookup
 
 
 class LookupTests(unittest.TestCase):

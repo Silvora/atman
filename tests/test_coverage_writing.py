@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from src.alignment.coverage_writing import corrected, direct_form, pair_examples, polite_examples, request_revisions
-from src.alignment.public_memory import TRAIN_MEMBER
+from src.alignment.sources.writing import corrected, direct_form, pair_examples, polite_examples, request_revisions
+from src.alignment.sources.structured import TRAIN_MEMBER
 
 
 class WritingCoverageTests(unittest.TestCase):
@@ -15,8 +15,8 @@ class WritingCoverageTests(unittest.TestCase):
         second = "图书馆的开门时间是什么时候？"
         answer = "请问这家图书馆几点开门？"
         pairs = [(first, answer, "1"), (second, answer, "2"), (first, answer, "3")]
-        with patch("src.alignment.coverage_writing.pair_examples", side_effect=[iter(pairs), iter(())]), \
-                patch("src.alignment.coverage_writing.dialogue_examples", side_effect=[iter(()), iter(())]):
+        with patch("src.alignment.sources.writing.pair_examples", side_effect=[iter(pairs), iter(())]), \
+                patch("src.alignment.sources.writing.dialogue_examples", side_effect=[iter(()), iter(())]):
             rows = list(polite_examples(Path(".")))
         self.assertEqual([r["original_prompt"] for r in rows], [first, second])
 

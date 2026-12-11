@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from src.alignment.public_memory import MEMORY, UPDATE, TRAIN_MEMBER, dialogue_rows, rows
+from src.alignment.sources.structured import MEMORY, UPDATE, TRAIN_MEMBER, dialogue_rows, memory_rows
 
 
 def turn(user, reply_to_previous, value, annotated=True):
@@ -39,4 +39,4 @@ class MemoryTests(unittest.TestCase):
             with ZipFile(path, "w") as archive:
                 archive.writestr(TRAIN_MEMBER, json.dumps([sample]))
                 archive.writestr("task2-data-DST/dst_all_test600_new.json", b"not JSON")
-            self.assertEqual(list(rows(path)), [])
+            self.assertEqual(list(memory_rows(path)), [])

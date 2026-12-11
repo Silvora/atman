@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from src.alignment.prepare_dpo_expanded import publish
+from src.alignment.dpo.expanded import publish
 
 
 class Tokenizer:

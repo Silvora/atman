@@ -1,0 +1,12 @@
+{"id": "receipt-single-1", "category": "single", "messages": [{"role": "user", "content": "寄存票标『柜号0328，凭条序号7916』。只写四位凭条序号，保留前导零。"}], "expected": "7916"}
+{"id": "receipt-multi-1", "category": "multi", "messages": [{"role": "user", "content": "寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。"}, {"role": "assistant", "content": "0328"}, {"role": "user", "content": "凭条序号是什么"}], "expected": "7916"}
+{"id": "receipt-locker-1", "category": "first", "messages": [{"role": "user", "content": "寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。"}], "expected": "0328"}
+{"id": "receipt-single-2", "category": "single", "messages": [{"role": "user", "content": "寄存票标『柜号7916，凭条序号0328』。只写四位凭条序号，保留前导零。"}], "expected": "0328"}
+{"id": "receipt-multi-2", "category": "multi", "messages": [{"role": "user", "content": "寄存票标『柜号7916，凭条序号0328』。只写四位柜号，保留前导零。"}, {"role": "assistant", "content": "7916"}, {"role": "user", "content": "凭条序号是什么"}], "expected": "0328"}
+{"id": "receipt-locker-2", "category": "first", "messages": [{"role": "user", "content": "寄存票标『柜号7916，凭条序号0328』。只写四位柜号，保留前导零。"}], "expected": "7916"}
+{"id": "receipt-single-3", "category": "single", "messages": [{"role": "user", "content": "寄存票标『柜号0462，凭条序号8257』。只写四位凭条序号，保留前导零。"}], "expected": "8257"}
+{"id": "receipt-multi-3", "category": "multi", "messages": [{"role": "user", "content": "寄存票标『柜号0462，凭条序号8257』。只写四位柜号，保留前导零。"}, {"role": "assistant", "content": "0462"}, {"role": "user", "content": "凭条序号是什么"}], "expected": "8257"}
+{"id": "receipt-locker-3", "category": "first", "messages": [{"role": "user", "content": "寄存票标『柜号0462，凭条序号8257』。只写四位柜号，保留前导零。"}], "expected": "0462"}
+{"id": "receipt-single-4", "category": "single", "messages": [{"role": "user", "content": "寄存票标『柜号8257，凭条序号0462』。只写四位凭条序号，保留前导零。"}], "expected": "0462"}
+{"id": "receipt-multi-4", "category": "multi", "messages": [{"role": "user", "content": "寄存票标『柜号8257，凭条序号0462』。只写四位柜号，保留前导零。"}, {"role": "assistant", "content": "8257"}, {"role": "user", "content": "凭条序号是什么"}], "expected": "0462"}
+{"id": "receipt-locker-4", "category": "first", "messages": [{"role": "user", "content": "寄存票标『柜号8257，凭条序号0462』。只写四位柜号，保留前导零。"}], "expected": "8257"}
