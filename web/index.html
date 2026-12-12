@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Atman · 模型对话</title>
+  <title>Atman</title>
   <style>
     :root {
       color-scheme: light;
@@ -17,7 +17,7 @@
       background: #f3f5ef;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
     button, input, textarea, select { font: inherit; color: inherit; }
     button { cursor: pointer; }
     button:disabled, fieldset:disabled button { cursor: default; opacity: .58; }
@@ -27,18 +27,15 @@
     header { border-bottom: 1px solid var(--line); }
     .bar { min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
     .brand { font: 600 32px/1 "Baskervville", Georgia, serif; letter-spacing: -.07em; }
-    #model-status { margin: 0; font-size: .87rem; color: var(--muted); text-align: right; }
-    main { padding-block: clamp(30px, 5.3vw, 74px); }
-    h1, .reading { font-family: "Source Han Serif SC", "Songti SC", "Noto Serif CJK SC", "SimSun", serif; }
-    h1 { font-size: clamp(2.45rem, 4.4vw, 3.65rem); line-height: 1.15; margin: 0 0 .7rem; letter-spacing: -.055em; }
-    .intro { margin: 0 0 28px; line-height: 1.6; color: var(--muted); }
-    .desk { display: grid; grid-template-columns: 1.1fr 1fr; background: var(--paper);
+    main { flex: 1; display: flex; flex-direction: column; padding-block: clamp(20px, 3.5vw, 44px); }
+    .desk { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; background: var(--paper);
             border: 1px solid #c7d3c8; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 26px #263e3010; }
     .compose, .result { min-width: 0; padding: clamp(20px, 2.8vw, 38px); }
     .compose { border-right: 1px solid var(--line); }
     .result { background: #fbfcf7; display: flex; flex-direction: column; }
     h2, .field-title { display: block; font-weight: 650; font-size: 1.06rem; margin: 0; }
-    .reading { font-size: 1.13rem; line-height: 1.95; }
+    .reading { font-family: "Source Han Serif SC", "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
+               font-size: 1.13rem; line-height: 1.95; }
     textarea { width: 100%; resize: vertical; min-height: 180px; padding: 16px 18px; margin: 15px 0 8px;
                border: 1px solid #b8c7ba; border-radius: 7px; background: white; }
     textarea::placeholder { color: #728079; }
@@ -58,13 +55,31 @@
     .submit:not(:disabled):hover { background: #104632; }
     .result-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
     .copy { font-size: .81rem; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; }
-    .model-picker { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .model-picker { min-width: 0; }
+    .model-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .model-picker select { border: 1px solid #a4b6a9; border-radius: 5px; background: var(--paper); padding: 5px 8px; }
-    .model-load { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -12px 0 22px; color: var(--muted); font-size: .85rem; }
+    .model-controls label { white-space: nowrap; }
+    .model-controls select { min-width: 0; }
+    .model-info { position: relative; flex: none; }
+    .model-info-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+                         border: 1px solid #a4b6a9; border-radius: 50%; background: var(--paper);
+                         color: var(--green); font: 700 1rem/1 Georgia, serif; }
+    .model-info-button:hover, .model-info-button[aria-expanded="true"] { background: #e8efe7; border-color: var(--green); }
+    .model-info-popup { position: absolute; inset-block-start: 100%; inset-inline-end: 0; z-index: 2;
+                        width: min(19rem, calc(100vw - 28px)); padding-top: 8px; }
+    .model-info-card { padding: 14px 16px; background: var(--paper); border: 1px solid var(--line);
+                       border-radius: 10px; box-shadow: 0 8px 26px #263e3026; }
+    .model-info-card p { margin: 6px 0 12px; color: var(--muted); font-size: .86rem; line-height: 1.55; }
+    .model-info-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px;
+                          margin: 0; font-size: .82rem; }
+    .model-info-card dt { color: var(--muted); }
+    .model-info-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .model-load { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; color: var(--muted); font-size: .85rem; }
+    .model-load:has(#load-details:empty) { margin: 0; }
     #load-progress { width: 8rem; accent-color: var(--green); }
     #stop { margin-left: 12px; }
     .sheet { background: repeating-linear-gradient(transparent 0, transparent calc(2.2rem - 1px), #dce4d9 calc(2.2rem - 1px), #dce4d9 2.2rem);
-             height: clamp(205px, 40vh, 24rem); flex: none; overflow-y: auto;
+             flex: 1; min-height: 205px; contain: size; overflow-y: auto;
              scrollbar-gutter: stable; background-attachment: local; }
     #completion, #placeholder { margin: 0; padding: 0; line-height: 2.2rem; overflow-wrap: anywhere; white-space: pre-wrap; }
     #placeholder { color: var(--muted); font-size: .94rem; }
@@ -81,7 +96,12 @@
       .compose { border-right: 0; border-bottom: 1px solid var(--line); }
       .options { gap: 15px; }
       textarea { min-height: 142px; }
-      .result { min-height: 250px; }
+      .sheet { flex: none; height: clamp(260px, 55dvh, 600px); }
+    }
+    @media (max-width: 400px) {
+      .bar { gap: 10px; }
+      .brand { font-size: 24px; }
+      .model-controls { gap: 6px; }
     }
   </style>
 </head>
@@ -89,32 +109,41 @@
   <header><div class="wrap bar">
     <span class="brand" lang="en">Atman</span>
     <div class="model-picker">
-      <label for="model-select">模型</label>
-      <select id="model-select" disabled>
-        <option value="" selected disabled>请选择模型</option>
-        <optgroup label="DPO · 对话">
-          <option value="dpo-m" data-stage="dpo">M · DPO</option>
-          <option value="dpo-s" data-stage="dpo">S · DPO</option>
-        </optgroup>
-        <optgroup label="SFT · 对话">
-          <option value="sft-multitask-m" data-stage="targeted_sft">M · SFT</option>
-          <option value="sft-multitask-s" data-stage="targeted_sft">S · SFT</option>
-        </optgroup>
-        <optgroup label="通用 SFT · 对话">
-          <option value="sft-m" data-stage="sft">M · 通用 SFT</option>
-          <option value="sft-s" data-stage="sft">S · 通用 SFT</option>
-        </optgroup>
-        <optgroup label="预训练基座 · 文本续写">
-          <option value="m" data-stage="pretrain">M · 预训练基座</option>
-          <option value="s" data-stage="pretrain">S · 预训练基座</option>
-        </optgroup>
-      </select>
-      <p id="model-status" role="status">正在读取模型信息…</p>
+      <div class="model-controls">
+        <label for="model-select">模型</label>
+        <select id="model-select" disabled>
+          <option value="" selected disabled>请选择模型</option>
+          <optgroup label="强化学习 · 对话">
+            <option value="rl-m" data-stage="rl">Atman · 强化学习</option>
+          </optgroup>
+          <optgroup label="SFT · 对话">
+            <option value="sft-multitask-m" data-stage="targeted_sft">M · SFT</option>
+            <option value="sft-multitask-s" data-stage="targeted_sft">S · SFT</option>
+          </optgroup>
+          <optgroup label="通用 SFT · 对话">
+            <option value="sft-m" data-stage="sft">M · 通用 SFT</option>
+            <option value="sft-s" data-stage="sft">S · 通用 SFT</option>
+          </optgroup>
+          <optgroup label="预训练基座 · 文本续写">
+            <option value="m" data-stage="pretrain">M · 预训练基座</option>
+            <option value="s" data-stage="pretrain">S · 预训练基座</option>
+          </optgroup>
+        </select>
+        <div class="model-info" id="model-info" hidden>
+          <button type="button" class="model-info-button" id="model-info-button" aria-label="模型详情"
+                  aria-controls="model-info-panel" aria-expanded="false">i</button>
+          <div class="model-info-popup" id="model-info-panel" role="region" aria-labelledby="model-info-title" hidden>
+            <div class="model-info-card">
+              <strong id="model-info-title"></strong>
+              <p id="model-info-description"></p>
+              <dl id="model-info-specs"></dl>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div></header>
   <main class="wrap">
-    <h1>模型对话</h1>
-    <p class="intro">向模型提问，或接着上一轮回答追问。</p>
     <div class="model-load">
       <button type="button" class="copy" id="retry-model" hidden>重新加载</button>
       <progress id="load-progress" aria-label="权重读取进度" hidden></progress>
@@ -251,6 +280,9 @@
     const el = id => document.getElementById(id);
     const form = el('compose');
     const modelSelect = el('model-select');
+    const modelInfo = el('model-info');
+    const modelInfoButton = el('model-info-button');
+    const modelInfoPanel = el('model-info-panel');
     const promptBox = el('prompt');
     const sheet = el('sheet');
     const output = el('completion');
@@ -263,6 +295,7 @@
     let stopRequested = false;
     let historyIds = [];
     let lastQuestion = '';
+    const systemPrompt = '你叫 Atman，是小型中文语言模型。你只处理文本，能问答、改写和提取信息。';
     const chatMode = () => config != null && (config.stage ?? 'pretrain') !== 'pretrain';
     const submitLabel = () => chatMode() ? '发送' : '生成续写';
     const examples = {
@@ -303,9 +336,6 @@
 
     function updateMode() {
       const chat = chatMode();
-      document.querySelector('h1').textContent = chat ? '模型对话' : '文本续写';
-      document.title = 'Atman · ' + document.querySelector('h1').textContent;
-      document.querySelector('.intro').textContent = chat ? '向模型提问，或接着上一轮回答追问。' : '输入文本开头，用基座模型在浏览器中续写。';
       document.querySelector('label[for="prompt"]').textContent = chat ? '你的问题' : '文本开头';
       promptBox.placeholder = chat ? '输入问题…' : '在这里输入一句话或一段文字…';
       el('result-title').textContent = chat ? '对话记录' : '续写结果';
@@ -332,12 +362,56 @@
 
     const available = new Map();
     const loadedModels = new Map();
+    const modelSpecs = {
+      S: {parameters: 29893120, layers: 8, hiddenSize: 512, heads: 8},
+      M: {parameters: 91245312, layers: 12, hiddenSize: 768, heads: 12}
+    };
+    const modelDescriptions = {
+      pretrain: '根据输入的开头续写文本。适合补全段落、延续故事或观察基座模型的生成表现。',
+      sft: '经过通用指令微调，可用于问答和多轮对话。',
+      targeted_sft: '在同一次指令微调中使用通用与专项数据，可用于问答、字段提取和多轮对话。',
+      rl: '从指令微调权重继续训练，使用可复算的数学答案奖励答对并主动结束的回复。'
+    };
     const retryButton = el('retry-model');
     const submitButton = el('submit');
     const progress = el('load-progress');
     const details = el('load-details');
     const mib = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
     const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
+    const modelNumber = new Intl.NumberFormat('zh-CN');
+
+    function setModelInfoOpen(open) {
+      modelInfoPanel.hidden = !open;
+      modelInfoButton.setAttribute('aria-expanded', String(open));
+    }
+
+    function updateModelInfo() {
+      const name = modelSelect.selectedOptions[0].textContent.trim();
+      const spec = modelSpecs[config.model];
+      const fields = [
+        ['参数量', modelNumber.format(spec.parameters)],
+        ['模型结构', spec.layers + ' 层 · 隐藏维度 ' + spec.hiddenSize + ' · ' + spec.heads + ' 个注意力头'],
+        ['上下文窗口', modelNumber.format(config.context_length) + ' token'],
+        ['词表大小', modelNumber.format(config.vocab_size)],
+        ['检查点步数', modelNumber.format(config.step)]
+      ];
+      if (Number.isSafeInteger(config.parent_step) && config.parent_step > 0) {
+        fields.push(['起始检查点步数', modelNumber.format(config.parent_step)]);
+      }
+      el('model-info-title').textContent = name;
+      el('model-info-description').textContent = modelDescriptions[config.stage ?? 'pretrain'];
+      const specs = el('model-info-specs');
+      specs.replaceChildren();
+      for (const [label, value] of fields) {
+        const term = document.createElement('dt');
+        const detail = document.createElement('dd');
+        term.textContent = label;
+        detail.textContent = value;
+        specs.append(term, detail);
+      }
+      setModelInfoOpen(false);
+      modelInfo.hidden = false;
+    }
 
     // 页面打开时只探测配置，选中模型后再读取权重。
     async function discoverModels() {
@@ -363,25 +437,22 @@
         if (!group.childElementCount) group.remove();
       }
       if (!available.size) {
-        el('model-status').textContent = '未找到可用模型';
-        details.textContent = '请确认当前静态服务目录内有 models/ 和已导出的模型。';
+        details.textContent = '未找到可用模型。请确认当前静态服务目录内有 models/ 和已导出的模型。';
         return;
       }
       modelSelect.value = '';
       modelSelect.disabled = false;
-      el('model-status').textContent = '';
     }
 
     function selectModel() {
       if (modelSelect.disabled || !available.has(modelSelect.value)) return;
       config = available.get(modelSelect.value);
       activeModel = null;
+      updateModelInfo();
       if (!promptBox.value.trim()) promptBox.value = lastQuestion;
       promptBox.setCustomValidity('');
       updateMode();
       resetConversation();
-      el('model-status').textContent = '第 ' + config.step.toLocaleString() + ' 步 · 上下文 ' +
-                                      config.context_length + ' token · 浏览器 CPU';
       return loadSelectedModel();
     }
 
@@ -469,8 +540,13 @@
           })
         ]);
         const tokenizer = new AtmanTokenizer(vocab);
-        if (chatMode() && ['<|bos|>', '<|user|>', '<|assistant|>', '<|end|>', '<|eos|>'].some(tag => !tokenizer.special.has(tag))) {
-          throw new Error('SFT 词表缺少对话标记。');
+        const systemIds = [];
+        if (chatMode()) {
+          const roles = ['<|bos|>', '<|system|>', '<|user|>', '<|assistant|>', '<|end|>', '<|eos|>'];
+          if (roles.some(tag => !tokenizer.special.has(tag))) throw new Error('词表缺少对话标记。');
+          systemIds.push(tokenizer.bosId, tokenizer.special.get('<|system|>'),
+                         ...tokenizer.encode(systemPrompt, false), tokenizer.special.get('<|end|>'));
+          if (systemIds.length >= config.context_length) throw new Error('模型的上下文窗口过小，无法容纳系统提示。');
         }
         if (config.checkpoint_sha256) {
           weightsCache = await globalThis.caches?.open('atman-weights-v1').catch(() => null);
@@ -482,7 +558,7 @@
         progress.removeAttribute('value');
         await pauseForPaint();
         const session = await engine.InferenceSession.create(new Uint8Array(bytes), {executionProviders: ['wasm']});
-        activeModel = {tokenizer, session};
+        activeModel = {tokenizer, session, systemIds};
         loadedModels.set(size, activeModel);
         details.textContent = '已就绪 · 权重 ' + mib(bytes.byteLength) + ' · 读取 ' + seconds(initStart - started) +
                               ' · 初始化 ' + seconds(performance.now() - initStart);
@@ -517,8 +593,8 @@
       return ranked[ranked.length - 1];
     }
 
-    async function predict(ids, temperature) {
-      const windowIds = ids.slice(-config.context_length);
+    async function predict(ids, temperature, historyLimit) {
+      const windowIds = [...activeModel.systemIds, ...ids.slice(-historyLimit)];
       const input = new runtime.Tensor('int64', BigInt64Array.from(windowIds, BigInt), [1, windowIds.length]);
       let predictions;
       try {
@@ -531,16 +607,16 @@
     }
 
     async function generate() {
-      const {tokenizer} = activeModel;
+      const {tokenizer, systemIds} = activeModel;
       const chat = chatMode();
       const question = promptBox.value;
       const endId = tokenizer.special.get('<|end|>');
       const content = tokenizer.encode(question, !chat);
+      const historyLimit = config.context_length - systemIds.length;
       let ids;
       if (chat) {
-        // 正文使用普通 BPE 编码，角色和回合结束标记由页面插入。
-        const prefix = historyIds.length ? historyIds : [tokenizer.bosId];
-        ids = [...prefix, tokenizer.special.get('<|user|>'), ...content, endId, tokenizer.special.get('<|assistant|>')];
+        // 系统消息在每次推理时放在窗口开头，对话历史只保存用户和助手的回合。
+        ids = [...historyIds, tokenizer.special.get('<|user|>'), ...content, endId, tokenizer.special.get('<|assistant|>')];
         if (output.textContent) chatLine(output.textContent);
         chatLine('你', true);
         chatLine(question);
@@ -565,8 +641,8 @@
       for (let i = 0; i < limit; i++) {
         await pauseForPaint();
         if (stopRequested) break;
-        if (ids.length > config.context_length) windowMoved = true;
-        const next = await predict(ids, temperature);
+        if (ids.length > historyLimit) windowMoved = true;
+        const next = await predict(ids, temperature, historyLimit);
         if (next === tokenizer.eosId || (chat && next === endId)) {
           reachedEnd = true;
           break;
@@ -586,7 +662,7 @@
       el('copy').hidden = !output.textContent;
       if (chat) {
         // 裁剪推理用的 token，页面中的早期对话仍可滚动查看。
-        historyIds = ids.concat(endId).slice(-config.context_length);
+        historyIds = ids.concat(endId).slice(-historyLimit);
         lastQuestion = question;
         promptBox.value = '';
         if (!output.textContent) chatLine('（无回复）');
@@ -595,7 +671,7 @@
       }
       let message = stopRequested ? '已停止生成。' : '生成完成。';
       if (chat && !stopRequested && !reachedEnd) message = '已达到本轮生成上限。';
-      if (chat && windowMoved) message += '模型使用最近 ' + config.context_length + ' 个 token 作为上下文。';
+      if (chat && windowMoved) message += '模型保留系统提示和最近 ' + historyLimit + ' 个对话 token。';
       feedbackText(message);
     }
 
@@ -669,6 +745,20 @@
         selection.addRange(range);
         feedbackText('结果已选中，可以使用系统复制命令。');
       }
+    });
+    modelInfo.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') setModelInfoOpen(true);
+    });
+    modelInfo.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'mouse' && !modelInfoButton.matches(':focus-visible')) setModelInfoOpen(false);
+    });
+    modelInfoButton.addEventListener('click', () => setModelInfoOpen(modelInfoPanel.hidden));
+    modelInfoButton.addEventListener('blur', () => setModelInfoOpen(false));
+    document.addEventListener('pointerdown', event => {
+      if (!modelInfo.contains(event.target)) setModelInfoOpen(false);
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') setModelInfoOpen(false);
     });
     modelSelect.addEventListener('change', selectModel);
     discoverModels();

@@ -1,4 +1,4 @@
-"""从 DPO 权重开始，用在线采样和可验证答案做组相对策略更新。"""
+"""从已对齐权重开始，用在线采样和可验证答案做组相对策略更新。"""
 
 import argparse
 from contextlib import nullcontext
@@ -21,11 +21,8 @@ from ..alignment.evaluate import encode_history
 from ..alignment.sft.training import _save_best_from_latest, _validate_settings, output_directory, training_output
 from ..model import AtmanLM, ModelConfig
 from ..pretraining.training import atomic_save, learning_rate, project_path, sha256_file
-from ..training_config import load_config
+from ..training_config import RL_CONFIG, load_config
 from .data import response_number
-
-
-CONFIG = Path("configs/rl.json")
 
 
 @torch.inference_mode()
@@ -73,7 +70,7 @@ def score(completion, tokenizer, expected):
 
 
 def policy_loss(policy, reference, prompt, completions, rewards, config, device, amp):
-    """一批在线样本只更新一次，以组内相对奖励和固定 DPO 参考的 KL 约束训练。"""
+    """一批在线样本只更新一次，使用组内相对奖励和固定参考模型的 KL 约束。"""
     replies = [tokens for tokens, _ in completions]
     sequences = [prompt + reply for reply in replies]
     width = max(map(len, sequences)) - 1
@@ -176,16 +173,17 @@ def train(config, device, rank, world, dry_run=False):
             raise ValueError(f"{name} 须为有限正数")
     parent = project_path(config["parent_checkpoint"])
     if not parent.is_file():
-        raise FileNotFoundError(f"找不到 DPO 父权重 {parent}")
+        raise FileNotFoundError(f"找不到强化学习起始权重 {parent}")
     output = output_directory(config)
     tokenizer_path = project_path(config["tokenizer"])
     fingerprint = sha256_file(tokenizer_path)
     tokenizer, ids = load_sft_tokenizer(tokenizer_path)
     checkpoint = torch.load(parent, weights_only=True, mmap=True, map_location="cpu")
     spec = ModelConfig(**checkpoint["model_config"])
-    if (checkpoint.get("stage") != "dpo" or checkpoint["tokenizer_sha256"] != fingerprint
+    parent_stage = checkpoint.get("stage")
+    if (parent_stage not in ("sft", "targeted_sft", "dpo") or checkpoint["tokenizer_sha256"] != fingerprint
             or spec.size != config["model_size"] or spec.vocab_size != tokenizer.get_vocab_size()):
-        raise ValueError("父权重须为同规格、同分词器的 DPO 检查点")
+        raise ValueError("强化学习起始权重须为同规格、同分词器的 SFT 或 DPO 检查点")
     limit = spec.max_seq_len - config["max_new_tokens"] + 1
     datasets, hashes = load_data(config, tokenizer, ids, limit, fingerprint)
     rows, holdout = datasets["train"], datasets["validation"]
@@ -204,7 +202,8 @@ def train(config, device, rank, world, dry_run=False):
     if device.type in ("cpu", "cuda"):
         generator = torch.Generator(device=device).manual_seed(config["seed"] + rank)
     if rank == 0:
-        print(f"RL {spec.size.upper()} | DPO step {checkpoint['step']} | 训练题 {len(rows):,} | "
+        print(f"RL {spec.size.upper()} | 起始权重 {parent} ({parent_stage}, step {checkpoint['step']}) | "
+              f"训练题 {len(rows):,} | "
               f"验证题 {len(holdout):,} | 优化步 {total:,} | {device} × {world}", flush=True)
     if dry_run:
         results = validate(policy, holdout[:world * config["batch_size"]], tokenizer, ids, config, device, rank, world, amp)
@@ -233,7 +232,7 @@ def train(config, device, rank, world, dry_run=False):
     schedule = {**config, "min_learning_rate": config["learning_rate"] * 0.1}
     baseline = validate(policy, holdout, tokenizer, ids, config, device, rank, world, amp)
     if rank == 0:
-        print(f"DPO 基线 {baseline}", flush=True)
+        print(f"起始模型基线 {baseline}", flush=True)
     best_score, best_step = (-1, -1), 0
     with training_output(output, device, rank, world) as run_output:
         for step in range(1, total + 1):
@@ -268,7 +267,7 @@ def train(config, device, rank, world, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--config", type=Path, default=RL_CONFIG)
     parser.add_argument("--model", choices=("s", "m"), default="m")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cuda")
     parser.add_argument("--dry-run", action="store_true")

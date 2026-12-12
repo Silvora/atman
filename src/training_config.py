@@ -7,6 +7,7 @@ from pathlib import Path
 PRETRAIN_CONFIG = Path("configs/pretrain.json")
 SFT_CONFIG = Path("configs/sft.json")
 DPO_CONFIG = Path("configs/dpo.json")
+RL_CONFIG = Path("configs/rl.json")
 
 
 def load_config(path: Path, model_size: str) -> dict:

@@ -2,14 +2,14 @@
 
 [中文](sft.md) · English · [Project home](../README.en.md)
 
-Run these steps for a new model. Set `MODEL=m` for M or `MODEL=s` for S. Each stage loads the previous stage's `best.pt`. [Pretraining guide](pretraining.en.md)
+Run these steps for a new model. Set `MODEL=m` for M or `MODEL=s` for S. Each stage loads the starting checkpoint specified in its configuration. [Pretraining guide](pretraining.en.md)
 
 | Stage | Input | Training objective |
 | --- | --- | --- |
 | Pretraining | Random weights | Predict the next token |
 | SFT | `pretrain_{size}/best.pt` | Train on general instructions and task-specific dialogues in one run |
-| DPO | `sft_{size}/best.pt` | Learn preferences from paired answers |
-| Reinforcement learning | `dpo_{size}/best.pt` | Sample answers online and reward verifiable answers that stop |
+| Optional DPO | `sft_{size}/best.pt` | Learn preferences from paired answers |
+| Reinforcement learning | SFT or DPO `best.pt`, as configured | Sample answers online and reward verifiable answers that stop |
 | Optional domain fine-tuning | Aligned weights | Adapt to a defined use case, for example with LoRA. Trainer pending |
 
 ```bash
@@ -39,11 +39,27 @@ bash scripts/rl.sh "$MODEL" 0,1
 
 Preparation uses the public Ape210K validation split as the source pool, recomputes annotated expressions with exact arithmetic, and filters normalized prompt matches against SFT, DPO and existing evaluation questions. It assigns question templates to the project's own training and validation splits. Both sizes share the Parquet files and manifest in `data/processed/rl/`. [Ape210K dataset](https://github.com/Chenny0808/ape210k)
 
-Online sampling starts from the DPO weights and generates six answers per prompt by default. A correct numeric answer that stops earns 1, an incorrect numeric answer that stops earns 0.05, and other outcomes earn 0. Group-relative updates use a KL constraint against a frozen DPO reference. The default budget caps training at 2,000 updates. Validation records the DPO baseline and selects `outputs/checkpoints/rl_{size}/best.pt` by the number of correct answers that stop. [RL configuration](../configs/rl.json)
+M starts from the SFT weights by default. The policy and frozen reference share the same starting checkpoint. The policy samples six answers per prompt by default. A correct numeric answer that stops earns 1, an incorrect numeric answer that stops earns 0.05, and other outcomes earn 0. Group-relative updates use a KL constraint and are capped at 2,000 steps by default. Validation records the starting checkpoint's baseline and selects `outputs/checkpoints/rl_{size}/best.pt` by the number of correct answers that stop. [RL configuration](../configs/rl.json)
 
 ## Evaluation
 
-Compare the models before and after DPO on the same 66 Chinese prompts. Evaluation uses greedy decoding and defaults to 128 new tokens per answer. Twenty-seven questions have automatically scored answers, and 39 open-ended questions have rubrics for human review. [Held-out suite covering 22 categories](../data/eval/multitask_22_zh.jsonl)
+Each README update evaluates the validation-selected `best.pt` from the most recent completed run on the same suites.
+
+Dialogue evaluation uses greedy decoding and allows up to 128 new tokens per turn. The Chinese multitask score covers 47 questions with reference answers across two suites. Open-ended outputs are saved for human review. Structured tasks use exact string or JSON-value matching. Each dialogue turn sees the model's own prior answers, and a dialogue passes when every turn is correct and ends naturally. Math problems come from the project validation split of Ape210K. The 256 questions used to select `best.pt` and the remaining 127 questions are reported separately. Each question allows up to 48 new tokens and is scored by numeric match. [Held-out suite covering 22 categories](../data/eval/multitask_22_zh.jsonl) · [Additional multitask suite](../data/eval/multitask_zh.jsonl)
+
+To rerun the 66-question Chinese suite on the current reinforcement learning checkpoint, use the command below. The full local report is in `outputs/experiments/rl_m.json`.
+
+```bash
+MODEL=m
+RESULT_DIR=$(mktemp -d)
+python -m src.alignment.evaluate \
+  --checkpoint "outputs/checkpoints/rl_${MODEL}/best.pt" \
+  --suite data/eval/multitask_22_zh.jsonl \
+  --device cuda \
+  --output "$RESULT_DIR/rl_${MODEL}.json"
+```
+
+Use the same suite to compare answers before and after DPO.
 
 ```bash
 python -m src.alignment.evaluate \
@@ -110,7 +126,6 @@ From the repository root, install the export dependencies and export the availab
 python -m pip install -r requirements-web.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
-bash scripts/export_web.sh "$MODEL" --stage dpo
 ```
 
 ```bash
@@ -118,6 +133,6 @@ cd web
 serve .
 ```
 
-Open the address printed in the terminal. SFT and DPO support chat. Pretrained base models continue text prompts.
+Open the address printed in the terminal. SFT models support chat. Pretrained base models continue text prompts.
 
 Selecting a model loads its ONNX weights and initializes WebAssembly inference automatically. Switching back to a model on the same page reuses its inference session. When browser storage is available, a refreshed page can reuse cached weights and initialize a new session.

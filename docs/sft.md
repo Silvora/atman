@@ -2,14 +2,14 @@
 
 中文 · [English](sft.en.md) · [项目首页](../README.md)
 
-以下流程用于训练新模型。M 使用 `MODEL=m`，S 使用 `MODEL=s`。每个阶段使用上一步的 `best.pt` 完成交接。[预训练指南](pretraining.md)
+以下流程用于训练新模型。M 使用 `MODEL=m`，S 使用 `MODEL=s`。各阶段的起始权重由对应配置指定。[预训练指南](pretraining.md)
 
 | 阶段 | 起始权重 | 训练目标 |
 | --- | --- | --- |
 | 预训练 | 随机权重 | 预测下一个 token |
 | SFT | `pretrain_{size}/best.pt` | 同一次训练完成通用指令和专项对话监督 |
-| DPO | `sft_{size}/best.pt` | 用成对答案学习偏好 |
-| 强化学习 | `dpo_{size}/best.pt` | 在线采样，用可复算答案奖励答对且主动结束的回复 |
+| 可选 DPO | `sft_{size}/best.pt` | 用成对答案学习偏好 |
+| 强化学习 | SFT 或 DPO 的 `best.pt`，按配置选择 | 在线采样，用可复算答案奖励答对且主动结束的回复 |
 | 可选领域微调 | 已对齐权重 | 根据具体场景调整模型，可采用 LoRA。训练入口待实现 |
 
 ```bash
@@ -39,11 +39,27 @@ bash scripts/rl.sh "$MODEL" 0,1
 
 使用 Ape210K 公开验证分区作为原始题池，按标注算式精确复算，剔除归一化后与 SFT、DPO 或现有评测相同的题面，再按题面模板划分项目自己的训练集和验证集。两档共用 `data/processed/rl/` 下的 Parquet 和清单。[Ape210K 数据](https://github.com/Chenny0808/ape210k)
 
-训练从 DPO 权重在线采样，每题默认 6 个回答。数值答对且主动结束得 1 分，合法数值答错且主动结束得 0.05 分，其余为 0 分。策略使用组内相对奖励更新，并用固定 DPO 参考模型计算 KL 约束。默认最多更新 2,000 步。验证记录 DPO 基线，按答对且主动结束的题数选择 `outputs/checkpoints/rl_{size}/best.pt`。[RL 配置](../configs/rl.json)
+M 默认从 SFT 权重开始。策略模型和固定参考模型使用同一份起始权重，每题默认采样 6 个回答。数值答对且主动结束得 1 分，合法数值答错且主动结束得 0.05 分，其余为 0 分。策略按组内相对奖励和 KL 约束更新，默认最多 2,000 步。验证记录起始模型基线，按答对且主动结束的题数选择 `outputs/checkpoints/rl_{size}/best.pt`。[RL 配置](../configs/rl.json)
 
 ## 评测
 
-用同一份 66 题中文题集比较 DPO 前后的回答。脚本按贪心策略生成，每题默认最多 128 个新 token。27 道客观题自动评分，另有 39 道开放题附人工判据。[22 类留出题](../data/eval/multitask_22_zh.jsonl)
+每次更新首页成绩时，用最近一次训练完成后按验证集选出的 `best.pt` 在同一套题集上重测。
+
+对话评测使用贪心解码，每轮最多生成 128 个新 token。中文多任务分数合计两份题集的 47 道客观题，开放题保留原文供人工复核。结构化任务按字符串或 JSON 值严格匹配。多轮题使用模型上一轮的实际回复，整段通过要求每轮答对且主动结束。数学题来自项目划分的 Ape210K 验证集，其中 256 题用于挑选 `best.pt`，其余 127 题另行汇总。每题最多生成 48 个新 token，按数值匹配计分。[22 类留出题](../data/eval/multitask_22_zh.jsonl) · [补充多任务题](../data/eval/multitask_zh.jsonl)
+
+用以下命令从当前强化学习检查点重测 66 道中文题。完整报告保存在本地的 `outputs/experiments/rl_m.json`。
+
+```bash
+MODEL=m
+RESULT_DIR=$(mktemp -d)
+python -m src.alignment.evaluate \
+  --checkpoint "outputs/checkpoints/rl_${MODEL}/best.pt" \
+  --suite data/eval/multitask_22_zh.jsonl \
+  --device cuda \
+  --output "$RESULT_DIR/rl_${MODEL}.json"
+```
+
+用同一份题集比较 DPO 前后的回答时，运行以下命令。
 
 ```bash
 python -m src.alignment.evaluate \
@@ -112,7 +128,6 @@ python -m src.alignment.sft.comparison
 python -m pip install -r requirements-web.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
-bash scripts/export_web.sh "$MODEL" --stage dpo
 ```
 
 ```bash
@@ -120,6 +135,6 @@ cd web
 serve .
 ```
 
-打开终端显示的网址。SFT 和 DPO 模型用于对话，预训练基座用于文本续写。
+打开终端显示的网址。SFT 模型用于对话，预训练基座用于文本续写。
 
 选择模型后，浏览器自动读取 ONNX 权重并初始化 WebAssembly 推理。切回本页已加载的模型时会直接复用推理会话。浏览器支持站点缓存时，刷新后可复用缓存的权重，推理会话会重新初始化。

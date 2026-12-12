@@ -4,7 +4,7 @@
     "tokenizer": "outputs/tokenizer/tokenizer.json",
     "data_dir": "data/processed/dpo_shared",
     "output_dir": "outputs/checkpoints/dpo_s",
-    "epochs": 3,
+    "epochs": 1,
     "beta": 0.1,
     "learning_rate": 1e-06,
     "weight_decay": 0.0,

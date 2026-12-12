@@ -22,11 +22,11 @@
     "save_progress_percent": [25, 50, 75, 100]
   },
   "m": {
-    "parent_checkpoint": "outputs/checkpoints/dpo_m/best.pt",
+    "parent_checkpoint": "outputs/checkpoints/sft_m/best.pt",
     "tokenizer": "outputs/tokenizer/tokenizer.json",
     "data_dir": "data/processed/rl",
     "output_dir": "outputs/checkpoints/rl_m",
-    "epochs": 1,
+    "epochs": 3,
     "max_steps": 2000,
     "global_batch_size": 4,
     "batch_size": 8,

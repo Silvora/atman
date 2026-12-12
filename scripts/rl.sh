@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 准备数据与前向检查在前台运行。训练在后台从同规格的 DPO 开始。
+# 准备数据与前向检查在前台运行。训练在后台从配置指定的检查点开始。
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -54,7 +54,7 @@ from src.training_config import load_config
 for model in sys.argv[2:]:
     config = load_config(Path(sys.argv[1]), model)
     if not Path(config["parent_checkpoint"]).is_file():
-        sys.exit(f'找不到 DPO 父权重 {config["parent_checkpoint"]}')
+        sys.exit(f'找不到强化学习起始权重 {config["parent_checkpoint"]}')
     if not (Path(config["data_dir"]) / "manifest.json").is_file():
         sys.exit("请运行 bash scripts/rl.sh prepare 准备 RL 数据")
 PY

@@ -11,7 +11,7 @@ import torch
 from torch import nn
 
 from .model import AtmanLM, ModelConfig
-from .training_config import DPO_CONFIG, PRETRAIN_CONFIG, SFT_CONFIG, load_config
+from .training_config import DPO_CONFIG, PRETRAIN_CONFIG, RL_CONFIG, SFT_CONFIG, load_config
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,12 +20,14 @@ WEB_PREFIXES = {
     "sft": "sft-",
     "targeted_sft": "sft-multitask-",
     "dpo": "dpo-",
+    "rl": "rl-",
 }
 TRAINING_CONFIGS = {
     "pretrain": PRETRAIN_CONFIG,
     "sft": SFT_CONFIG,
     "targeted_sft": SFT_CONFIG,
     "dpo": DPO_CONFIG,
+    "rl": RL_CONFIG,
 }
 
 
@@ -109,7 +111,7 @@ def export(size, stage="pretrain"):
         if stage != "pretrain":
             for token in ("system", "user", "assistant", "end"):
                 metadata[f"{token}_token_id"] = special[f"<|{token}|>"]
-        if stage in ("targeted_sft", "dpo"):
+        if stage in ("targeted_sft", "dpo", "rl"):
             metadata["parent_step"] = checkpoint["parent_step"]
         (package / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         package.rename(destination)
@@ -120,7 +122,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("size", choices=("s", "m"))
     parser.add_argument("--stage", choices=tuple(WEB_PREFIXES), default="pretrain",
-                        help="选择预训练、SFT 或 DPO 的最佳权重")
+                        help="选择预训练、SFT、DPO 或强化学习的最佳权重")
     args = parser.parse_args()
     try:
         export(args.size, args.stage)
