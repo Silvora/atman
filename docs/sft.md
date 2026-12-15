@@ -128,6 +128,7 @@ python -m src.alignment.sft.comparison
 python -m pip install -r requirements-web.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
+bash scripts/export_web.sh "$MODEL" --stage rl
 ```
 
 ```bash
@@ -135,6 +136,6 @@ cd web
 serve .
 ```
 
-打开终端显示的网址。SFT 模型用于对话，预训练基座用于文本续写。
+打开终端显示的网址。关闭 Agent 后，在模型列表中选择 SFT 或强化学习模型进行对话，选择预训练基座进行文本续写。只需导出已有权重且尚未导出的阶段。
 
 选择模型后，浏览器自动读取 ONNX 权重并初始化 WebAssembly 推理。切回本页已加载的模型时会直接复用推理会话。浏览器支持站点缓存时，刷新后可复用缓存的权重，推理会话会重新初始化。

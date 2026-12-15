@@ -60,6 +60,20 @@
     .model-picker select { border: 1px solid #a4b6a9; border-radius: 5px; background: var(--paper); padding: 5px 8px; }
     .model-controls label { white-space: nowrap; }
     .model-controls select { min-width: 0; }
+    .agent-toggle { display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+                    font-size: .9rem; margin-right: 12px; font-weight: 600; }
+    #agent { appearance: none; width: 35px; height: 20px; padding: 3px; margin: 0;
+             border-radius: 12px; background: #89968d; cursor: pointer; }
+    #agent::before { content: ""; display: block; width: 14px; height: 14px; background: white;
+                     border-radius: 50%; transition: transform .15s ease; }
+    #agent:checked { background: var(--green); }
+    #agent:checked::before { transform: translateX(15px); }
+    #agent:disabled { opacity: .6; }
+    .tool-record { background: #edf5ee; border: 1px solid #cedfd1; color: #254f3e; border-radius: 8px;
+                   margin: 3px 0; padding: 6px 12px; font-size: .84rem; line-height: 21px; }
+    .tool-record summary { cursor: pointer; font-weight: 600; }
+    .tool-record pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+    #tools-note { color: var(--muted); font-size: .84rem; align-self: center; line-height: 1.6; }
     .model-info { position: relative; flex: none; }
     .model-info-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
                          border: 1px solid #a4b6a9; border-radius: 50%; background: var(--paper);
@@ -98,6 +112,12 @@
       textarea { min-height: 142px; }
       .sheet { flex: none; height: clamp(260px, 55dvh, 600px); }
     }
+    @media (max-width: 540px) {
+      .bar { flex-wrap: wrap; padding-block: 12px; gap: 10px; }
+      .model-picker { width: 100%; }
+      .model-controls select { flex: 1; }
+      .agent-toggle { margin-right: 3px; }
+    }
     @media (max-width: 400px) {
       .bar { gap: 10px; }
       .brand { font-size: 24px; }
@@ -110,11 +130,17 @@
     <span class="brand" lang="en">Atman</span>
     <div class="model-picker">
       <div class="model-controls">
-        <label for="model-select">模型</label>
+        <label class="agent-toggle"><input id="agent" type="checkbox" role="switch" disabled>Agent</label>
+        <label id="model-label" for="model-select">模型</label>
+        <select id="agent-size" hidden>
+          <option value="m">M · Agent</option>
+          <option value="s">S · Agent</option>
+        </select>
         <select id="model-select" disabled>
           <option value="" selected disabled>请选择模型</option>
           <optgroup label="强化学习 · 对话">
-            <option value="rl-m" data-stage="rl">Atman · 强化学习</option>
+            <option value="rl-m" data-stage="rl">M · 强化学习</option>
+            <option value="rl-s" data-stage="rl">S · 强化学习</option>
           </optgroup>
           <optgroup label="SFT · 对话">
             <option value="sft-multitask-m" data-stage="targeted_sft">M · SFT</option>
@@ -165,10 +191,11 @@
               <label for="length">最多生成 token 数</label>
               <input id="length" type="number" inputmode="numeric" min="1" max="512" step="1" value="128" required>
             </div>
-            <div>
+            <div id="sampling">
               <label for="temperature">采样温度 <output id="temperature-display" for="temperature">0.0</output></label>
               <input id="temperature" type="range" min="0" max="2" step="0.1" value="0">
             </div>
+            <span id="tools-note" hidden>计算器 · 日期时间 · 单位换算<br>普通对话使用贪心解码</span>
           </div>
           <button type="submit" id="submit" class="submit" disabled>发送</button>
           <button type="button" id="reset-chat" class="copy" hidden>新对话</button>
@@ -280,6 +307,9 @@
     const el = id => document.getElementById(id);
     const form = el('compose');
     const modelSelect = el('model-select');
+    const agentToggle = el('agent');
+    const agentSize = el('agent-size');
+    let api = null, agentSession = null, agentRequest = null;
     const modelInfo = el('model-info');
     const modelInfoButton = el('model-info-button');
     const modelInfoPanel = el('model-info-panel');
@@ -296,9 +326,14 @@
     let historyIds = [];
     let lastQuestion = '';
     const systemPrompt = '你叫 Atman，是小型中文语言模型。你只处理文本，能问答、改写和提取信息。';
-    const chatMode = () => config != null && (config.stage ?? 'pretrain') !== 'pretrain';
+    const chatMode = () => agentToggle.checked || config != null && (config.stage ?? 'pretrain') !== 'pretrain';
     const submitLabel = () => chatMode() ? '发送' : '生成续写';
     const examples = {
+      agent: [
+        ['四则运算', '请用计算器算 (35+7)÷6'],
+        ['日期时间', '现在北京时间几点？'],
+        ['单位换算', '2.5 公里等于多少米？']
+      ],
       chat: [
         ['概念解释', '请用一句话解释什么是人工智能。'],
         ['号码提取', '寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。'],
@@ -326,6 +361,10 @@
     }
 
     function resetConversation() {
+      if (agentSession && api) {
+        postAgent('reset', {session: agentSession}).catch(() => {});
+      }
+      agentSession = null;
       historyIds = [];
       lastQuestion = '';
       transcript.replaceChildren();
@@ -341,7 +380,7 @@
       el('result-title').textContent = chat ? '对话记录' : '续写结果';
       el('submit').textContent = submitLabel();
       document.querySelectorAll('.example').forEach((button, i) => {
-        [button.textContent, button.dataset.prompt] = examples[chat ? 'chat' : 'base'][i];
+        [button.textContent, button.dataset.prompt] = examples[agentToggle.checked ? 'agent' : chat ? 'chat' : 'base'][i];
       });
       if (!customTemperature) {
         el('temperature').value = chat ? '0' : '0.8';
@@ -386,20 +425,22 @@
     }
 
     function updateModelInfo() {
-      const name = modelSelect.selectedOptions[0].textContent.trim();
+      const name = (agentToggle.checked ? agentSize : modelSelect).selectedOptions[0].textContent.trim();
       const spec = modelSpecs[config.model];
       const fields = [
         ['参数量', modelNumber.format(spec.parameters)],
         ['模型结构', spec.layers + ' 层 · 隐藏维度 ' + spec.hiddenSize + ' · ' + spec.heads + ' 个注意力头'],
         ['上下文窗口', modelNumber.format(config.context_length) + ' token'],
-        ['词表大小', modelNumber.format(config.vocab_size)],
-        ['检查点步数', modelNumber.format(config.step)]
+        ['词表大小', modelNumber.format(config.vocab_size)]
       ];
+      if (Number.isSafeInteger(config.step)) fields.push(['检查点步数', modelNumber.format(config.step)]);
       if (Number.isSafeInteger(config.parent_step) && config.parent_step > 0) {
         fields.push(['起始检查点步数', modelNumber.format(config.parent_step)]);
       }
       el('model-info-title').textContent = name;
-      el('model-info-description').textContent = modelDescriptions[config.stage ?? 'pretrain'];
+      el('model-info-description').textContent = agentToggle.checked
+        ? '使用 Python 服务。工具由规则选择，普通问题由所选模型回答。'
+        : modelDescriptions[config.stage ?? 'pretrain'];
       const specs = el('model-info-specs');
       specs.replaceChildren();
       for (const [label, value] of fields) {
@@ -436,6 +477,7 @@
       for (const group of modelSelect.querySelectorAll('optgroup')) {
         if (!group.childElementCount) group.remove();
       }
+      agentToggle.disabled = false;
       if (!available.size) {
         details.textContent = '未找到可用模型。请确认当前静态服务目录内有 models/ 和已导出的模型。';
         return;
@@ -523,7 +565,7 @@
         submitButton.disabled = false;
         return;
       }
-      modelSelect.disabled = submitButton.disabled = true;
+      agentToggle.disabled = modelSelect.disabled = submitButton.disabled = true;
       submitButton.textContent = '加载中…';
       progress.removeAttribute('value');
       progress.hidden = false;
@@ -569,13 +611,136 @@
         retryButton.hidden = false;
       } finally {
         progress.hidden = true;
-        modelSelect.disabled = false;
+        agentToggle.disabled = modelSelect.disabled = false;
         submitButton.disabled = !activeModel;
         submitButton.textContent = submitLabel();
       }
     }
 
-    retryButton.addEventListener('click', loadSelectedModel);
+    async function postAgent(action, data) {
+      const response = await fetch(api + '/' + action, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+        signal: AbortSignal.timeout(120000)
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (response.status === 410) resetConversation();
+        throw new Error(result.error || '服务请求失败。');
+      }
+      return result;
+    }
+
+    async function connectAgent() {
+      submitButton.disabled = retryButton.hidden = agentSize.disabled = agentToggle.disabled = true;
+      details.textContent = '正在连接 Agent…';
+      api = null;
+      try {
+        // 远程打开 serve . 时，Agent 和页面在同一台服务器上。
+        const sameOrigin = new URL('/api/agent', location.href);
+        const standalone = new URL(sameOrigin);
+        standalone.port = '8765';
+        const urls = new Set(location.port === '3000' && location.protocol === 'http:'
+          ? [standalone.href, sameOrigin.href] : [sameOrigin.href, standalone.href]);
+        for (const url of urls) {
+          try {
+            const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(3000)});
+            if (!response.ok) continue;
+            const info = await response.json();
+            if (info.service !== 'atman' || !info.models) continue;
+            api = url;
+            details.textContent = info.models[agentSize.value]
+              ? 'Agent 已连接 · 首次普通对话时加载模型'
+              : '工具可用 · 当前规格缺少对话权重或分词器';
+            submitButton.disabled = false;
+            return;
+          } catch { /* 尝试同一主机上的另一个端口。 */ }
+        }
+        details.textContent = '未连接 Agent，请检查服务监听地址 ' + standalone.host + ' 和页面端口设置。';
+        retryButton.hidden = false;
+      } finally {
+        agentSize.disabled = agentToggle.disabled = false;
+      }
+    }
+
+    function switchMode() {
+      const enabled = agentToggle.checked;
+      resetConversation();
+      modelSelect.hidden = el('sampling').hidden = enabled;
+      agentSize.hidden = el('tools-note').hidden = !enabled;
+      el('model-label').htmlFor = enabled ? 'agent-size' : 'model-select';
+      el('length').max = enabled ? '448' : '512';
+      if (enabled && Number(el('length').value) > 448) el('length').value = 448;
+      retryButton.hidden = modelInfo.hidden = true;
+      retryButton.textContent = enabled ? '重新连接' : '重新加载';
+      submitButton.disabled = true;
+      details.textContent = '';
+      if (enabled) {
+        config = {model: agentSize.value.toUpperCase(), stage: 'rl', context_length: 512, vocab_size: 8192};
+        updateMode();
+        updateModelInfo();
+        return connectAgent();
+      }
+      api = null;
+      config = available.get(modelSelect.value);
+      modelSelect.disabled = !available.size;
+      if (config) return selectModel();
+      updateMode();
+      clearOutput();
+      details.textContent = available.size ? '请选择模型。' : '未找到已导出的浏览器模型。';
+    }
+
+    agentToggle.addEventListener('change', switchMode);
+    agentSize.addEventListener('change', switchMode);
+    retryButton.addEventListener('click', () => agentToggle.checked ? connectAgent() : loadSelectedModel());
+
+    function showCall(call) {
+      const record = document.createElement('details');
+      record.className = 'tool-record';
+      const title = document.createElement('summary');
+      const names = {calculator: '计算器', datetime: '日期时间', convert: '单位换算'};
+      title.textContent = '已调用 · ' + (names[call.tool] || call.tool);
+      const body = document.createElement('pre');
+      body.textContent = JSON.stringify(call, null, 2);
+      record.append(title, body);
+      transcript.append(record);
+    }
+
+    async function askAgent() {
+      const question = promptBox.value;
+      const started = performance.now();
+      agentRequest = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                                n => n.toString(16).padStart(2, '0')).join('');
+      el('stop').hidden = false;
+      feedbackText('正在处理…');
+      try {
+        const reply = await postAgent('chat', {id: agentRequest, model: agentSize.value, prompt: question,
+          session: agentSession, max_new_tokens: Number(el('length').value)});
+        agentSession = reply.session;
+        if (reply.route === 'chat') details.textContent = 'Agent 已连接';
+        if (output.textContent) chatLine(output.textContent);
+        chatLine('你', true);
+        chatLine(question);
+        chatLine('助手', true);
+        if (reply.tool_call) showCall(reply.tool_call);
+        placeholder.hidden = true;
+        output.textContent = reply.answer || '（无回复）';
+        el('reset-chat').hidden = output.hidden = el('copy').hidden = el('runtime').hidden = false;
+        el('runtime').textContent = seconds(performance.now() - started);
+        sheet.scrollTop = sheet.scrollHeight;
+        if (reply.status !== 'error') promptBox.value = '';
+        feedbackText(({truncated: '已达到本轮生成上限。', clarify: '请补充信息。', error: '请检查输入。'})[reply.status] || '',
+                     reply.status === 'error');
+      } catch (error) {
+        if (error.name === 'TypeError' || error.name === 'TimeoutError') {
+          retryButton.hidden = false;
+          submitButton.disabled = true;
+          throw new Error('服务连接中断，请检查 Agent 服务并重新连接。');
+        }
+        throw error;
+      } finally {
+        agentRequest = null;
+      }
+    }
 
     function sample(logits, temperature) {
       let best = 0;
@@ -695,7 +860,7 @@
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (!activeModel || generationInProgress || modelSelect.disabled) return;
+      if (generationInProgress || submitButton.disabled || (agentToggle.checked ? !api : !activeModel)) return;
       if (!promptBox.value.trim()) {
         promptBox.setCustomValidity(chatMode() ? '请输入问题。' : '请输入文本开头。');
         promptBox.reportValidity();
@@ -707,13 +872,20 @@
       const previousReply = output.textContent;
       if (!chatMode()) clearOutput();
       el('copy').hidden = el('runtime').hidden = true;
-      el('fields').disabled = modelSelect.disabled = true;
+      agentToggle.disabled = agentSize.disabled = el('fields').disabled = modelSelect.disabled = true;
       submitButton.textContent = '生成中…';
       placeholder.textContent = chatMode() ? '正在准备回答…' : '正在准备续写…';
       sheet.setAttribute('aria-busy', 'true');
       try {
-        await generate();
+        if (agentToggle.checked) await askAgent();
+        else await generate();
       } catch (error) {
+        if (agentToggle.checked) {
+          placeholder.textContent = '回答将在这里显示。';
+          el('copy').hidden = !output.textContent;
+          feedbackText(error.message, !stopRequested);
+          return;
+        }
         if (chatMode()) {
           // 出错的回合不进入模型历史，保留输入供原样重试。
           while (transcript.childElementCount > previousLineCount) transcript.lastElementChild.remove();
@@ -727,12 +899,19 @@
       } finally {
         generationInProgress = false;
         sheet.setAttribute('aria-busy', 'false');
-        el('fields').disabled = modelSelect.disabled = false;
+        agentToggle.disabled = agentSize.disabled = el('fields').disabled = false;
+        modelSelect.disabled = !available.size;
         el('submit').textContent = submitLabel();
         el('stop').hidden = true;
       }
     });
-    el('stop').addEventListener('click', () => { stopRequested = true; });
+    el('stop').addEventListener('click', () => {
+      stopRequested = true;
+      if (agentRequest) {
+        feedbackText('正在停止…');
+        postAgent('cancel', {id: agentRequest}).catch(() => feedbackText('无法连接 Agent。', true));
+      }
+    });
     el('copy').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(output.textContent);

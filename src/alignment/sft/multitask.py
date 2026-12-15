@@ -69,7 +69,7 @@ def excluded_prompts(root, *, include_22_task_suite=True):
     return keys
 
 
-def natural_candidate(messages, *, full_history=False):
+def natural_candidate(messages, *, full_history=False, restrict_advice_topics=True):
     """仅选有完整历史的前缀；绝不截断正文或用缺失上下文的孤立追问训练。"""
     if not isinstance(messages, list) or len(messages) < 2:
         return None
@@ -109,7 +109,7 @@ def natural_candidate(messages, *, full_history=False):
                     or len(q) >= 40 and any(token in q for token in ("：", ":", "\n", "“", '"', "「", "。", "，")))
         if not supplied:
             return None
-    if group == "实用建议" and not re.search(
+    if restrict_advice_topics and group == "实用建议" and not re.search(
         r"时间|学习|家里|家具|房间|出门|收纳|清洁|厨房|做饭|做菜|衣服|植物|花盆|"
         r"书籍|读书|读写|睡眠|休息|作息|工作|同事|朋友|孩子|家人|运动|锻炼|沟通|"
         r"旅行|旅游|校园|学校|老师|学生|效率|记忆|复习|翻阅|习惯|阅读|情绪|心情|"

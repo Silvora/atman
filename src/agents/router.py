@@ -1,0 +1,100 @@
+"""只匹配整条请求，避免从订单、日期、代码或引用中截取算式。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+from .calculator import normalize_expression
+from .tools import clock, converter
+
+
+@dataclass(frozen=True)
+class Decision:
+    route: str
+    answer: str = ""
+    tool: str = ""
+    arguments: dict | None = None
+    price: str | None = None
+    unit: str = ""
+
+
+def calculation(expression, unit=""):
+    return Decision("rule", tool="calculator", arguments={"expression": expression}, unit=unit)
+
+
+PREFIX = re.compile(r"^(?:请)?(?:帮我)?(?:用计算器(?:计算|算)?|计算(?!机)|算一算|算算|算(?!法)|求值)(?:一下)?\s*[:：]?\s*")
+SUFFIX = re.compile(r"(?:等于多少|是多少|等于几|得多少|[=＝])?\s*[?？。!！]?\s*(?:[,，]?\s*只(?:写|输出|给)(?:数字|结果|答案))?[。！]?$")
+DATE = re.compile(r"(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{4})")
+QUANTITY = r"(?:买了?|要|共|数量为?)?([1-9][0-9]{0,8})([件个本盒袋瓶支包])?"
+PRICE = re.compile(
+    r"(?:(?:请)?(?:帮我)?(?:计算|算)(?:一下)?总价[,，:：]?)?"
+    r"(?:每([件个本盒袋瓶支包])(?:[\u4e00-\u9fff]{1,8}?)?|单价)(?:为|是)?"
+    r"((?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?)元"
+    rf"(?:[,，]?{QUANTITY})?"
+    r"(?:[,，]?(?:一共|总共|合计|总价|总价是|总价为|需付|共)?(?:多少(?:元|钱)?|多少钱|几元|总价))?"
+)
+ASK_EXPRESSION = Decision("clarify", "请提供完整的四则运算式，例如 (35+7)÷6。")
+
+
+def route(prompt, pending=None, last_result=None):
+    text = prompt.strip()
+    if len(text) > 2048:
+        return ASK_EXPRESSION if PREFIX.match(text) or re.fullmatch(r"[0-9+*/(). ×÷−（）-]+", text) else Decision("chat")
+    if text.startswith(("{", "[", '"', "“", "‘", "「", "『", "`")):
+        return Decision("chat")
+    # 数字内部的空白不能直接合并，避免将两个数误认成一个数。
+    if re.search(r"[0-9]\s+[0-9]", text):
+        return ASK_EXPRESSION if PREFIX.match(text) or "总价" in text else Decision("chat")
+    compact = re.sub(r"[ \t]+", "", text).rstrip("。?？！!")
+    if last_result and re.fullmatch(r"(?:上一题|上次计算|刚才计算|刚才|上次换算)(?:的)?结果(?:是)?(?:多少|什么|几)", compact):
+        return Decision("rule", answer=last_result)
+    for name, match in (("datetime", clock.match), ("convert", converter.match)):
+        arguments = match(compact)
+        if arguments:
+            return Decision("rule", tool=name, arguments=arguments)
+    if pending is not None:
+        if compact in {"取消", "算了", "不用了", "/cancel"}:
+            return Decision("clarify", "已取消上一次计算。")
+        match = re.fullmatch(QUANTITY, compact)
+        if match:
+            count, unit = match.groups()
+            if unit and pending.unit and unit != pending.unit:
+                return ASK_EXPRESSION
+            return calculation(f"{pending.price}*{count}", " 元")
+
+    # 总价仅接受明确的单价和同单位的数量。优惠、运费等不能被默默忽略。
+    price = PRICE.fullmatch(compact)
+    if price and re.search(r"折|优惠|立减|运费|满减|赠|加收|抵扣", compact):
+        return ASK_EXPRESSION
+    if price and ("总价" in compact or price[3] or "多少" in compact or "几元" in compact):
+        unit, amount, count, bought_unit = price.groups()
+        if not count:
+            return Decision("clarify", f"需要买几{unit or '件'}？", price=amount, unit=unit or "")
+        if bought_unit and unit and bought_unit != unit:
+            return ASK_EXPRESSION
+        return calculation(f"{amount}*{count}", " 元")
+    if (re.search(r"每[件个本盒袋瓶支包]|单价", text) and "元" in text
+            and re.search(r"总价|多少|几元|折扣|打折|运费", text)):
+        return ASK_EXPRESSION
+
+    # 无显式计算意图时，保留日期、电话号码、单独的数字等非算式文本。
+    prefix = PREFIX.match(text)
+    body = text[prefix.end():] if prefix else text
+    body = re.sub(r"\s+", " ", body)
+    expr = normalize_expression(SUFFIX.sub("", body))
+    if not prefix and (DATE.fullmatch(expr) or re.fullmatch(r"0[0-9]{2,3}-[0-9]{6,8}", expr)):
+        return Decision("chat")
+    if re.fullmatch(r"[0-9+*/(). %^\-]+", expr) and re.search(r"[0-9]", expr):
+        if re.search(r"[0-9)] *[+*/%^\-]", expr):
+            return calculation(expr)
+        if prefix:
+            return ASK_EXPRESSION
+    if prefix and (not expr or re.search(r"[0-9]|总价|一下|器", expr)):
+        return ASK_EXPRESSION
+    # 应用题需要数量关系。仅有“还有几个”也可能是抄录现成字段的指令。
+    if (re.search(r"[0-9一二三四五六七八九十]", text)
+            and re.search(r"均分|平均|总额|一共|总共|总价|求和|借走|拿出|送给|取走|退回|又[收买]|持续|还剩", text)
+            and re.search(r"多少|几[个元件套本支张颗分]|求和", text)):
+        return ASK_EXPRESSION
+    return Decision("chat")

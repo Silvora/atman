@@ -46,7 +46,7 @@ def encode_history(messages, tokenizer, ids):
 
 
 @torch.inference_mode()
-def evaluate_batch(cases, model, tokenizer, ids, limit, device, *, rolling_context=False):
+def evaluate_batch(cases, model, tokenizer, ids, limit, device, *, rolling_context=False, cancel=None):
     prompts = [encode_history(case["messages"], tokenizer, ids) for case in cases]
     width = max(map(len, prompts))
     capacity = model.config.max_seq_len
@@ -62,6 +62,8 @@ def evaluate_batch(cases, model, tokenizer, ids, limit, device, *, rolling_conte
     finished = torch.zeros(len(prompts), device=device, dtype=torch.bool)
     generated = []
     for step in range(limit):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("生成已取消")
         if width + step <= capacity:
             logits = model(tokens[:, :width + step])
             last = lengths - 1

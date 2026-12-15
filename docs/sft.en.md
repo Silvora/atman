@@ -126,6 +126,7 @@ From the repository root, install the export dependencies and export the availab
 python -m pip install -r requirements-web.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
+bash scripts/export_web.sh "$MODEL" --stage rl
 ```
 
 ```bash
@@ -133,6 +134,6 @@ cd web
 serve .
 ```
 
-Open the address printed in the terminal. SFT models support chat. Pretrained base models continue text prompts.
+Open the address printed in the terminal. With Agent off, choose an SFT or RL model for chat or a pretrained base model for text completion. Run only the export commands for checkpoints you have yet to export.
 
 Selecting a model loads its ONNX weights and initializes WebAssembly inference automatically. Switching back to a model on the same page reuses its inference session. When browser storage is available, a refreshed page can reuse cached weights and initialize a new session.

@@ -1,10 +1,10 @@
 {
   "s": {
-    "parent_checkpoint": "outputs/checkpoints/dpo_s/best.pt",
+    "parent_checkpoint": "outputs/checkpoints/sft_s/best.pt",
     "tokenizer": "outputs/tokenizer/tokenizer.json",
     "data_dir": "data/processed/rl",
     "output_dir": "outputs/checkpoints/rl_s",
-    "epochs": 1,
+    "epochs": 3,
     "max_steps": 2000,
     "global_batch_size": 4,
     "batch_size": 8,

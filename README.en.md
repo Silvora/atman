@@ -15,17 +15,19 @@ S and M share an 8,192-token vocabulary, a 512-token training window, and the sa
 
 ## Current model evaluation
 
-Atman M was evaluated on 2026-12-12.
+Both models used the same evaluation sets. S was evaluated on 2026-12-15 and M on 2026-12-12.
 
-| Task | Result |
-| --- | ---: |
-| Single-turn field extraction and JSON, exact match | 539/561 |
-| Short-answer instructions, correct and stopped | 20/24 |
-| Chinese multitask questions with reference answers, exact match | 13/47 |
-| Multi-turn dialogues, all turns correct and stopped | 9/134 |
-| Math word problems, numerically correct | 6/383 |
+| Task | Atman S | Atman M |
+| --- | ---: | ---: |
+| Field extraction and JSON, exact match | 510/561 | 539/561 |
+| Short answers, correct and ended naturally | 14/24 | 20/24 |
+| Locker and receipt numbers, exact match | 9/12 | 6/12 |
+| Chinese multitask questions with reference answers, exact match | 6/47 | 13/47 |
+| Correct turns in multi-turn dialogues | 100/358 | 119/358 |
+| Dialogues where every answer was correct and ended naturally | 16/134 | 9/134 |
+| Math word problems, numerically correct | 0/383 | 6/383 |
 
-**Strengths** include extracting fields in a single turn and following output formats. All 24 short answers ended naturally. **Limitations** include confusing similar fields, with 6 of 12 questions about locker and receipt numbers answered correctly. Follow-up answers can repeat an earlier value, and math word problems often receive well-formatted but incorrect numeric answers.
+Both models performed well on structured extraction and ended all 24 short answers naturally. M answered more short-answer and Chinese multitask questions correctly. S completed more dialogues with a correct, naturally ending answer at every turn. Both still struggle with follow-up questions and mathematical reasoning.
 
 Scores come from project evaluation sets. [Evaluation methodology](docs/sft.en.md#evaluation)
 
@@ -42,7 +44,7 @@ bash scripts/rl.sh m 0,1
 
 One SFT run uses both general and task-specific data. The M workflow above starts reinforcement learning directly from the SFT `best.pt` and scores online samples against verifiable answers.
 
-Tool calls run at inference time. `src/agents/` contains a calculator example and is where future MCP integrations will live.
+Run `bash scripts/agent_web.sh` for the local web app or `bash scripts/agent.sh m` for terminal chat. See the [Agent guide](docs/agents.en.md).
 
 ## Guides
 
