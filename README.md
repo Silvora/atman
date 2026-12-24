@@ -4,7 +4,7 @@
 
 Atman 是用 PyTorch 从零训练的中文小型语言模型，支持文本续写和指令问答。
 
-S 和 M 共用 8,192 词元的词表和 512 token 的训练窗口，训练流程相同。
+S 和 M 共用 8,192 词元的词表和 1,024 token 的预训练窗口，训练流程相同。
 
 **分词与编码 → 预训练 → SFT → 可选 DPO → 强化学习 → 可选领域微调**
 
@@ -37,14 +37,15 @@ S 和 M 使用同一套题目，分别于 2026-12-15 和 2026-12-12 评测。
 
 ```bash
 bash scripts/pretrain.sh m 0,1
+bash scripts/download_data.sh --sft
 bash scripts/sft.sh m 0,1
 bash scripts/rl.sh prepare
 bash scripts/rl.sh m 0,1
 ```
 
-SFT 在同一次训练中使用通用和专项数据。上面的 M 流程从 SFT 的 `best.pt` 直接进入强化学习，根据可复算的答案给在线采样评分。
+SFT 在同一次训练中使用通用和专项数据。上面的 M 流程从 SFT 的 `best.pt` 直接进入强化学习，根据可复算的答案给在线采样评分。[可选 DPO 流程](docs/sft.md)
 
-运行 `bash scripts/agent_web.sh` 打开本地网页服务，或用 `bash scripts/agent.sh m` 在终端对话。详见 [Agent 使用与架构](docs/agents.md)。
+运行 `bash scripts/agent_web.sh` 或 `bash scripts/agent.sh m`，可使用本地工具、角色协作和任务续跑。模型自主选工具用 `/auto`。安装 `requirements-mcp.txt` 后加 `--all` 可启用搜索、知识库和长期记忆。详见 [Agent 使用与架构](docs/agents.md)。
 
 ## 使用指南
 

@@ -62,6 +62,26 @@ def checked_row(record):
     }
 
 
+def protected_questions(root):
+    """检查完整原题和仅数字不同的较长题型，供 SFT、DPO 共用。"""
+    from ...pretraining.supplement import DIGITS, HAN, Guard, heldout, canonical
+
+    prompts = list(heldout(root))
+    templates = {DIGITS.sub("@", key) for p in prompts
+                 if DIGITS.search(key := canonical(p)) and len(HAN.findall(key)) >= 14}
+    return Guard(prompts), templates
+
+
+def training_rows(root):
+    from ...pretraining.supplement import DIGITS, canonical
+
+    guard, templates = protected_questions(root)
+    for row in rows(root / "data/raw/math23k_train.json"):
+        key = canonical(row["original_prompt"])
+        if not guard.hits(key) and DIGITS.sub("@", key) not in templates:
+            yield row
+
+
 def rows(raw_path):
     # 上游文件是逐条排列的、多行 JSON 对象，既不是 JSON 数组，也不是 JSONL。
     from pathlib import Path

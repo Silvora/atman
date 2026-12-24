@@ -6,6 +6,7 @@ from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
+import random
 import sqlite3
 from typing import Iterator
 
@@ -56,8 +57,34 @@ def iter_parquet_records(path: Path, column: str, batch_rows: int) -> Iterator[d
         yield from batch.to_pylist()
 
 
-def prepare_documents(source: Path, database: Path, config: dict) -> dict:
-    """先规范化、精确去重、划分；不进行近重复或来源分组去重。"""
+def mixed_records(source, config, supplement, excluded):
+    """顺序读取两个文件并按剩余行数随机交错，避免把全部增量集中在语料末尾。"""
+    def rows(path):
+        return iter_parquet_records(path, config["text_column"], config["parquet_batch_rows"])
+
+    if supplement is None:
+        yield from rows(source)
+        return
+    total = pq.ParquetFile(source).metadata.num_rows
+    if any(type(i) is not int or not 0 <= i < total for i in excluded):
+        raise ValueError("主库排除行号与输入不符")
+    main = (row for i, row in enumerate(rows(source)) if i not in excluded)
+    extra = rows(supplement)
+    m, n = total - len(excluded), pq.ParquetFile(supplement).metadata.num_rows
+    rng = random.Random(42)
+    while m and n:
+        if rng.randrange(m + n) < m:
+            yield next(main)
+            m -= 1
+        else:
+            yield next(extra)
+            n -= 1
+    yield from main
+    yield from extra
+
+
+def prepare_documents(source: Path, database: Path, config: dict, *, supplement=None, excluded=frozenset()) -> dict:
+    """对已审核语料做最终的全文精确去重和稳定划分。"""
     counts = {key: 0 for key in (
         "source_rows", "null_rows", "empty_rows", "too_long_rows",
         "reserved_token_rows", "duplicate_rows", "accepted_documents",
@@ -72,7 +99,7 @@ def prepare_documents(source: Path, database: Path, config: dict) -> dict:
             "CREATE TABLE documents (digest TEXT PRIMARY KEY, split TEXT NOT NULL, text TEXT NOT NULL, "
             "source TEXT, domain TEXT, license TEXT)"
         )
-        for row in iter_parquet_records(source, config["text_column"], config["parquet_batch_rows"]):
+        for row in mixed_records(source, config, supplement, excluded):
             raw = row[config["text_column"]]
             counts["source_rows"] += 1
             if raw is None:
@@ -123,7 +150,7 @@ def prepare_documents(source: Path, database: Path, config: dict) -> dict:
     }
 
 
-def iter_documents(database: Path, split: str | None = None) -> Iterator[tuple[str, str]]:
+def iter_documents(database: Path, split: str | None = None, *, sample=False) -> Iterator[tuple[str, str]]:
     # tokenizers 会把连续的 next() 调用交给不同线程；这是一个串行消费的
     # Python generator（并发重入会由 Python 拒绝），不涉及共享连接写入。
     # 允许线程切换，同时通过只读 URI 和显式 close 限定连接生命周期。
@@ -135,6 +162,8 @@ def iter_documents(database: Path, split: str | None = None) -> Iterator[tuple[s
         if split is not None:
             query += " WHERE split = ?"
             arguments = (split,)
-        # rowid 记录输入次序；查询不把整份语料载入内存。
-        for item in connection.execute(query + " ORDER BY rowid", arguments):
+        # SHA-256 顺序等价于稳定的伪随机抽样。走主键索引，避免排序全部正文。
+        # 分词器只读训练集，编码仍按已交错的 rowid 流式读取。
+        order = "digest" if sample else "rowid"
+        for item in connection.execute(query + " ORDER BY " + order, arguments):
             yield item

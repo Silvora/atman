@@ -140,8 +140,9 @@ def prepare(output):
     processed = ROOT / "data/processed"
     prior = [
         processed / "alignment/general.parquet", processed / "alignment/heldout.jsonl",
-        processed / "sft_specialty/train.parquet", processed / "dpo_shared/train.jsonl",
-        processed / "dpo_shared/validation.jsonl", raw / "eval_tasks.parquet", raw / "sft_heldout.parquet",
+        processed / "sft_specialty/train.parquet", raw / "eval_tasks.parquet", raw / "sft_heldout.parquet",
+        *(p for p in (processed / "dpo_shared/train.jsonl", processed / "dpo_shared/validation.jsonl",
+                       processed / "sft_dialogues/evaluation.jsonl") if p.is_file()),
         *sorted((ROOT / "data/eval").glob("*.jsonl")),
     ]
     inputs = [source, *prior, TOKENIZER]

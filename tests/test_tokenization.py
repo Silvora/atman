@@ -59,6 +59,36 @@ class TokenizationTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             return run(self.config_path, self.root)
 
+    def test_supplement_pipeline_excludes_base_rows_and_checks_guard(self):
+        from src.pretraining import supplement
+
+        guard = self.root / "data/raw/heldout.txt"
+        guard.parent.mkdir(parents=True)
+        guard.write_text("留出题", encoding="utf8")
+        self.config["supplement_dir"] = "extra"
+        extra = self.root / "extra"
+        extra.mkdir()
+        path = extra / "supplement.parquet"
+        new = "增量语料只编码一次。"
+        pq.write_table(pa.table({"text": [new, self.rows[2]]}), path)
+        audit = {
+            "inputs": {"fixture.parquet": self.config["source_sha256"], "data/raw/heldout.txt": sha256_file(guard)},
+            "base_excluded": [1], "base_duplicates": [],
+            "builder_sha256": sha256_file(Path(supplement.__file__)),
+            "supplement_sha256": sha256_file(path), "domains": {"数学": 2},
+        }
+        (extra / "report.json").write_text(json.dumps(audit), encoding="utf8")
+        manifest = self.execute()
+        self.assertEqual(manifest["supplement"]["base_excluded_rows"], 1)
+        with sqlite3.connect(self.root / "processed/documents.sqlite3") as db:
+            texts = [t for t, in db.execute("SELECT text FROM documents")]
+        self.assertEqual(len(texts), 300)
+        self.assertEqual(texts.count(new), 1)
+        self.assertNotIn(self.rows[1], texts)
+        guard.write_text("新增留出题", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "download_data.sh"):
+            self.execute()
+
     def test_pipeline_is_disjoint_decodable_and_checksummed(self):
         manifest = self.execute()
         report = json.loads((self.root / "tokens/report.json").read_text())
@@ -108,7 +138,7 @@ class TokenizationTests(unittest.TestCase):
     def test_new_build_preserves_previous_outputs_until_publish(self):
         first = self.execute()
         encoded = self.root / "tokens"
-        first_dir = encoded.resolve()
+        (encoded / "keep.txt").write_text("keep")
         old = (encoded / "manifest.json").read_bytes()
         self.config["tokenizer_training_bytes"] = 20
         with self.assertRaisesRegex(ValueError, "未达到"):
@@ -122,9 +152,11 @@ class TokenizationTests(unittest.TestCase):
         second = self.execute()
         self.assertEqual(second["vocab_size"], 600)
         self.assertNotEqual(second["tokenizer_sha256"], first["tokenizer_sha256"])
-        self.assertEqual(len(list(self.root.glob("tokens_*"))), 2)
-        self.assertNotEqual(encoded.resolve(), first_dir)
-        self.assertEqual((first_dir / "manifest.json").read_bytes(), old)
+        for name in ("tokens", "tokenizer", "processed"):
+            self.assertFalse((self.root / name).is_symlink())
+            self.assertEqual(list(self.root.glob(name + "_*")), [])
+        self.assertEqual((encoded / "keep.txt").read_text(), "keep")
+        self.assertNotEqual((encoded / "manifest.json").read_bytes(), old)
         self.assertEqual(sha256_file(self.root / "tokenizer/tokenizer.json"), second["tokenizer_sha256"])
 
     def test_interrupted_publish_restores_previous_outputs(self):
@@ -133,7 +165,7 @@ class TokenizationTests(unittest.TestCase):
         destination = self.root.resolve() / "tokens"
 
         def replace(path, target):
-            if path.name == "new" and target == destination:
+            if path.name == "manifest.json" and target == destination / "manifest.json":
                 raise OSError("publish failed")
             return old_replace(path, target)
 

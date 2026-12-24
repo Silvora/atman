@@ -86,11 +86,11 @@ def qualified_rows(records, tokenizer, blocked, seen, reasons):
 def annotated_sources(raw):
     from ..sources.conversation import labeled_classifications
     from ..sources.structured import cmrc_rows, entity_rows, lookup_rows, memory_rows, structured_rows
-    from ..sources.math import rows as math_rows
+    from ..sources.math import training_rows as math_rows
 
     yield entity_rows(raw / "cluener_public.zip")
     yield cmrc_rows(raw / "cmrc2018_train.json")
-    yield math_rows(raw / "math23k_train.json")
+    yield math_rows(raw.parent.parent)
     yield memory_rows(raw / "risawoz_dst.zip")
     yield lookup_rows(raw / "crosswoz_train.zip")
     yield labeled_classifications(raw / "firefly-train-1.1M.jsonl")
@@ -129,7 +129,7 @@ def publish(sources, output, tokenizer, blocked):
             if CATEGORIES - counts.keys():
                 raise ValueError(f"缺少专项任务：{sorted(CATEGORIES - counts.keys())}")
             manifest = {
-                "rows": counts.total(), "selection": "all_eligible", "per_task_limit": None,
+                "version": 3, "rows": counts.total(), "selection": "all_eligible", "per_task_limit": None,
                 "counts": dict(sorted(counts.items())),
                 "sources": {s: c.total() for s, c in sorted(by_source.items())},
                 "source_task_counts": {s: dict(sorted(c.items())) for s, c in sorted(by_source.items())},

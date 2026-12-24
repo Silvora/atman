@@ -21,7 +21,7 @@ from torch.nn.parallel import DistributedDataParallel
 from tokenizers import Tokenizer
 
 from ..model import AtmanLM, ModelConfig
-from ..run_directory import fresh_output_directory
+from ..run_directory import check_directory, fresh_output_directory
 from ..training_config import load_config
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -313,7 +313,10 @@ def _run(config, model_config, output, latest, blocks, manifest, manifest_hash,
     logs = project_path(config["log_dir"])
     log_path = logs / f"{output.name}.jsonl"
     if primary:
+        check_directory(logs)
         logs.mkdir(parents=True, exist_ok=True)
+        if log_path.is_symlink() or (log_path.exists() and not log_path.is_file()):
+            raise ValueError(f"训练日志应为普通文件：{log_path}")
         print(f"模型 {config['model_size'].upper()}：{sum(p.numel() for p in model.parameters()):,} 参数；设备 {device}；world_size={world_size}；精度 {environment['precision']}", flush=True)
         print(f"新训练从第 0 步开始，总预算 {total_steps:,} 次更新，日志 {log_path}", flush=True)
     stop_step = min(total_steps, steps_this_run) if steps_this_run else total_steps
@@ -333,7 +336,7 @@ def _run(config, model_config, output, latest, blocks, manifest, manifest_hash,
                 "python_rng": random.getstate(), "torch_rng": torch.get_rng_state(),
                 "cuda_rng": [torch.cuda.get_rng_state(device)] if device.type == "cuda" else None}
 
-    with log_path.open("x", encoding="utf-8") if primary else nullcontext() as logfile:
+    with log_path.open("w", encoding="utf-8") if primary else nullcontext() as logfile:
         def log(event, **fields):
             if not primary:
                 return

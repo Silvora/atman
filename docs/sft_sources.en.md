@@ -8,12 +8,11 @@ S and M share a base multitask SFT corpus across 22 tasks. It combines public di
 
 Run the commands from the repository root with the pretrained tokenizer at `outputs/tokenizer/tokenizer.json`. The downloader stores raw inputs in `data/raw/`, verifies file sizes and SHA-256 checksums, and reuses matching files. [Download manifest and pinned revisions](../scripts/download_data.sh)
 
-For a first build, prepare the MiniMind training split. The cleaner uses seed 42 and assigns about 98% of valid conversations to `data/processed/minimind/train.jsonl`. An identical split can be reused, or supplied at another location with `--train /path/to/train.jsonl`.
+The preparation command cleans MiniMind and builds the shared caches without training either model. It requires the completed tokenizer and the evaluation files included in the pretraining download. The 22-task table is an intermediate file. The final mix also includes LogiQA, school records and retail dialogues. LogiQA training passages are assigned deterministically to SFT or DPO. The public validation and test passages are excluded. Counts below describe an earlier build. Consult the generated manifests for the current data.
 
 ```bash
 bash scripts/download_data.sh --sft
-python -m src.alignment.sources.minimind
-python -m src.alignment.sft.multitask
+bash scripts/sft.sh prepare m
 ```
 
 The builder writes `data/raw/sft_multitask_full_zh.parquet`. Each row contains a conversation (`messages`), its task (`task`), its source (`source`) and a reference to the original record (`source_ref`). The builder scans the original training files listed below at their pinned revisions, with no per-task or per-source row limit. [Builder](../src/alignment/sft/build_multitask.py)
@@ -107,7 +106,7 @@ PYTHON
 
 ## Public sources for multitask SFT
 
-The publicly sourced base corpus contains 1,295,897 examples across the original 22 tasks and four additional tasks. The latest build adds 79,914 examples in nine tasks from DuReader Robust, DuEE 1.0, RiSAWOZ, the published ACL 2019 dialogue rewriting train split, and COIG-CQIA. Each source reference identifies an upstream question, record, dialogue turn, or file and line. Per-task counts and source breakdowns are stored in the Parquet metadata under `specialty_public_manifest`. [Counts and upstream links](sft_sources.md#专项训练公开语料底表)
+The publicly sourced base corpus contains 1,295,897 examples across the original 22 tasks and four additional tasks. That build added 79,914 examples in nine tasks from DuReader Robust, DuEE 1.0, RiSAWOZ, the published ACL 2019 dialogue rewriting train split, and COIG-CQIA. Each source reference identifies an upstream question, record, dialogue turn, or file and line. Per-task counts and source breakdowns are stored in the Parquet metadata under `specialty_public_manifest`. [Counts and upstream links](sft_sources.md#专项训练公开语料底表)
 
 With the existing `data/processed/alignment/specialty.parquet`, download and rebuild the expanded dataset as follows.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 无参数下载 TinyBrain 的预训练及配套文件；--sft 只下载多任务 SFT 所需原始文件。
+# 无参数下载并审核 TinyBrain 和中文增量；--sft 只下载多任务 SFT 所需原始文件。
 set -euo pipefail
 
 fail() {
@@ -8,16 +8,20 @@ fail() {
 }
 
 usage() {
-    printf '%s\n' 'bash scripts/download_data.sh          下载 TinyBrain 预训练及配套数据' \
+    printf '%s\n' 'bash scripts/download_data.sh          下载预训练及配套数据、排重并生成中文增量' \
                    'bash scripts/download_data.sh --sft    下载并校验多任务 SFT 公开训练语料及留出文件' \
                    'bash scripts/download_data.sh --sft-public    下载专项 SFT 补充语料' \
-                   'bash scripts/download_data.sh --sft-comparison    下载 M 专项对照所需公开记录' \
+                   'bash scripts/download_data.sh --sft-comparison    下载多轮训练和独立评测所需公开记录' \
                    'bash scripts/download_data.sh --sft-posttrain     下载 MiniMind 和 TinyBrain 后训练补充语料' \
+                   'bash scripts/download_data.sh --dpo    下载并校验 MiniMind 和 COIG-P 中文偏好数据' \
                    'bash scripts/download_data.sh --rl    下载强化学习的公开数学题和题面去重所需评测数据'
 }
 
 case "$#:${1:-}" in
     0:) profile=pretrain ;;
+    1:--dpo)
+        cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+        exec python -B -m src.alignment.dpo.data --download ;;
     1:--sft) profile=sft ;;
     1:--sft-public) profile=sft-public ;;
     1:--sft-comparison) profile=sft-comparison ;;
@@ -39,8 +43,8 @@ FILES=(
     "$RAW/sft_heldout.parquet|3077275|a67c6424ea9c43fc466d4d249b270e1f3b9a98144aa882cb1769b8bcf4eef1f0|$TINYBRAIN/posttrain/sft_heldout.parquet"
     "$RAW/eval_tasks.parquet|478000|d78b9105a59428b4d3b97df78ea2f4ce4ea10eafbdb7a02a03a6c708637b07b8|$TINYBRAIN/posttrain/eval_tasks.parquet"
 )
+APE210K=52c52ebb517fdcd3dc69e908cc45f8bb0a121094
 if [[ $profile == rl ]]; then
-    APE210K=52c52ebb517fdcd3dc69e908cc45f8bb0a121094
     FILES=(
         "${FILES[@]:1}"
         "$RAW/ape210k_valid.jsonl|1955771|4dd04177b44ba930d4a318934fe8c0de9fb2c510825a27dd2129280c1a2a5df1|https://cdn.jsdelivr.net/gh/Chenny0808/ape210k@$APE210K/data/valid.ape.json|https://raw.githubusercontent.com/Chenny0808/ape210k/$APE210K/data/valid.ape.json"
@@ -79,7 +83,19 @@ elif [[ $profile == sft-comparison ]]; then
         "$RAW/chinese_ambiguous_reference.json|2185303|36631734421c1b892b30e9f7298ab1f29bfc1de5ccc59fe14bbc91a1256377fe|https://cdn.jsdelivr.net/gh/$RETAIL@$RETAIL_REV/All%20Conversation.json|https://raw.githubusercontent.com/$RETAIL/$RETAIL_REV/All%20Conversation.json"
     )
 elif [[ $profile == pretrain ]]; then
-    FILES=("$RAW/pretrain_mini.parquet|10303014056|146dfc88175351516e82c5d3205a3f0928ce6cc9758bb12a30ddff45897e7949|$TINYBRAIN/pretrain_mini.parquet" "${FILES[@]}")
+    LOGIQA=ff6c4cbca47627b3ac2da94a29fa28204a167b41
+    CMID=Mxode/CMID-Chinese_Math_Instruct_Dataset/resolve/ca453468bf048d445ffbfe11f0f0d8b67105244b/train.jsonl
+    BOOKS=https://www.modelscope.cn/datasets/opencsg/Chinese-Cosmopedia/resolve/cf633325fffaa42d0e12b911d73694dfaabc4a39/data
+    FILES=("$RAW/pretrain_mini.parquet|10303014056|146dfc88175351516e82c5d3205a3f0928ce6cc9758bb12a30ddff45897e7949|$TINYBRAIN/pretrain_mini.parquet" "${FILES[@]}"
+        "$RAW/ape210k_valid.jsonl|1955771|4dd04177b44ba930d4a318934fe8c0de9fb2c510825a27dd2129280c1a2a5df1|https://cdn.jsdelivr.net/gh/Chenny0808/ape210k@$APE210K/data/valid.ape.json|https://raw.githubusercontent.com/Chenny0808/ape210k/$APE210K/data/valid.ape.json"
+        "$RAW/logiqa_train.txt|4727198|29bcf6a15ac72729548cb4345afa2a0c70816aea13d77a5827385c18fd041466|https://cdn.jsdelivr.net/gh/lgw863/LogiQA-dataset@$LOGIQA/zh_train.txt|https://raw.githubusercontent.com/lgw863/LogiQA-dataset/$LOGIQA/zh_train.txt"
+        "$RAW/logiqa_eval.txt|438544|8d5375b94568222e0e37e8305ae5603f23721c1937c4bdeeb041e275f218c4cf|https://cdn.jsdelivr.net/gh/lgw863/LogiQA-dataset@$LOGIQA/zh_eval.txt|https://raw.githubusercontent.com/lgw863/LogiQA-dataset/$LOGIQA/zh_eval.txt"
+        "$RAW/logiqa_test.txt|451802|74883e3f634cc5d5fd24a7218e6094e80d376f296419ba8be7287a1142311d9d|https://cdn.jsdelivr.net/gh/lgw863/LogiQA-dataset@$LOGIQA/zh_test.txt|https://raw.githubusercontent.com/lgw863/LogiQA-dataset/$LOGIQA/zh_test.txt"
+        "$RAW/cmid_zh.jsonl|586788394|f99b6103a1b278eaa630706e314cbe7f19b9c8adde663320ebb85bbc664e3d53|https://hf-mirror.com/datasets/$CMID|https://huggingface.co/datasets/$CMID"
+        "$RAW/cosmopedia_zh_00000.parquet|1214734067|4dbf27993cd79d66893701fefd7e1327dbb6b063b3b9e3e258d5b552c24e0d9d|$BOOKS/00000.parquet"
+        "$RAW/cosmopedia_zh_00001.parquet|1214510001|8a8c962a6f54fd1544274ee5b9d85c4d8da33674de0ff2eeecabc6af73be2bc5|$BOOKS/00001.parquet"
+        "$RAW/cosmopedia_zh_00002.parquet|1211407570|0f396ce7eac19bd2a17d514cf841f19226e6e31c2d3ef42bf1ee122ecfea847b|$BOOKS/00002.parquet"
+    )
 else
     MS=https://www.modelscope.cn/datasets
     HF=https://huggingface.co/datasets
@@ -236,7 +252,14 @@ for entry in "${FILES[@]}"; do
 done
 printf '全部 %s 个文件已通过大小与 SHA-256 校验。\n' "${#FILES[@]}"
 
+if [[ $profile == pretrain ]]; then
+    (cd -- "$PROJECT_ROOT" && python -B -m src.pretraining.supplement)
+fi
+
 if [[ $profile == sft ]]; then
+    for part in --sft-public --sft-comparison --sft-posttrain; do
+        bash "$SCRIPT_DIR/download_data.sh" "$part"
+    done
     (cd -- "$PROJECT_ROOT" && python -m src.alignment.sources.notices --download)
 fi
 

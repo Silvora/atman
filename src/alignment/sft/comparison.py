@@ -1,4 +1,4 @@
-"""用独立公开记录建立多轮评测，并等量替换 M 专项训练样本。"""
+"""用独立公开记录建立多轮评测，并补充共享多轮训练样本。"""
 
 import csv
 import hashlib
@@ -19,7 +19,7 @@ from .multitask import normalized, user_keys
 RAW = ROOT / "data/raw"
 BASE = ROOT / "data/processed/alignment/specialty_public.parquet"
 GENERAL = BASE.with_name("general.parquet")
-OUTPUT = BASE.parent.parent / "specialty_m_comparison"
+OUTPUT = BASE.parent.parent / "sft_dialogues"
 TOKENIZER = ROOT / "outputs/tokenizer/tokenizer.json"
 SCHOOLS = RAW / "hk_edb_school_locations.csv"
 RETAIL = RAW / "chinese_ambiguous_reference.json"
@@ -236,62 +236,23 @@ def prepare(staged):
         raise ValueError("两个训练补充来源都必须有合格样本")
     matched_history(additions, blocked)
 
-    needed = Counter(row["task"] for row in additions)
-    eligible = defaultdict(list)
-    old_sources = {
-        IDENTIFIER: {"public_notice_records.jsonl", "cn_rail_lines.json"},
-        UPDATE: {"public_notice_records.jsonl", "tableqa_train_tables.jsonl"},
-        MISSING: {"risawoz_rewrite.zip"},
-        RETAIL_TASK: {"minimind"},
-    }
+    # 使用全部合格记录。最终合并器会跨训练来源复核重复项。
     parquet = pq.ParquetFile(BASE)
-    position = 0
-    for batch in parquet.iter_batches(batch_size=4096):
-        rows = batch.to_pylist()
-        matched_history(rows, blocked)
-        for offset, row in enumerate(rows):
-            task, source = row["task"], row["source"]
-            if source in {PARKS.name, LIBRARIES.name}:
-                raise ValueError("评测来源混入原专项数据")
-            if source in old_sources.get(task, ()):
-                i = position + offset
-                eligible[task].append((stable(f"{source}/{row['source_ref']}/{i}"), i, source))
-        position += batch.num_rows
-    for batch in pq.ParquetFile(GENERAL).iter_batches(batch_size=4096, columns=["messages"]):
-        matched_history(batch.to_pylist(), blocked)
-
-    selected = {}
-    removed = Counter()
-    for task, count in needed.items():
-        if len(eligible[task]) < count:
-            raise ValueError(f"{task} 可用于等量替换的旧样本不足")
-        for _, position, source in sorted(eligible[task])[:count]:
-            selected[position] = task
-            removed[(task, source)] += 1
     schema = parquet.schema_arrow.remove_metadata()
-    position = 0
-    by_task = defaultdict(list)
-    for row in additions:
-        by_task[row["task"]].append(row)
-    new_rows = {task: iter(rows) for task, rows in by_task.items()}
     with pq.ParquetWriter(staged / "train.parquet", schema, compression="zstd") as writer:
         for batch in parquet.iter_batches(batch_size=4096):
-            rows = batch.to_pylist()
-            for offset in range(len(rows)):
-                if position + offset in selected:
-                    rows[offset] = next(new_rows[selected[position + offset]])
-            position += batch.num_rows
-            writer.write_batch(pa.RecordBatch.from_pylist(rows, schema=schema))
-    if any(next(rows, None) is not None for rows in new_rows.values()):
-        raise ValueError("等量替换后仍有未写入的补充数据")
+            matched_history(batch.to_pylist(), blocked)
+            writer.write_batch(batch.replace_schema_metadata(None))
+        writer.write_table(pa.Table.from_pylist(additions, schema=schema))
+    for batch in pq.ParquetFile(GENERAL).iter_batches(batch_size=4096, columns=["messages"]):
+        matched_history(batch.to_pylist(), blocked)
     (staged / "evaluation.jsonl").write_text("".join(dump(case) + "\n" for case in evaluation), encoding="utf-8")
     return {
         "source_sha256": {path.name: sha256_file(path) for path in (*SOURCES, BASE, GENERAL, TOKENIZER)},
         "output_sha256": {path.name: sha256_file(path) for path in sorted(staged.iterdir())},
-        "train_rows": parquet.metadata.num_rows,
+        "train_rows": parquet.metadata.num_rows + len(additions),
         "exact_evaluation_prompt_overlap": 0,
         "added": dict(Counter(f"{row['task']}/{row['source']}" for row in additions)),
-        "replaced": {f"{task}/{source}": count for (task, source), count in removed.items()},
         "rejected": {f"{source}/{reason}": count for (source, reason), count in rejected.items()},
         "evaluation": dict(Counter(f"{case['category']}/{case['source']}" for case in evaluation)),
     }
@@ -300,13 +261,18 @@ def prepare(staged):
 def main():
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(OUTPUT) + ".lock"):
-        if not OUTPUT.exists():
+        path = OUTPUT / "manifest.json"
+        previous = json.loads(path.read_bytes()) if path.exists() else {}
+        inputs = {p.name: sha256_file(p) for p in (*SOURCES, BASE, GENERAL, TOKENIZER)}
+        if previous.get("source_sha256") != inputs:
             with TemporaryDirectory(prefix=f".{OUTPUT.name}-", dir=OUTPUT.parent) as temporary:
                 staged = Path(temporary) / "data"
                 staged.mkdir()
                 manifest = prepare(staged)
                 (staged / "manifest.json").write_text(dump(manifest) + "\n", encoding="utf-8")
-                staged.rename(OUTPUT)
+                OUTPUT.mkdir(exist_ok=True)
+                for name in ("train.parquet", "evaluation.jsonl", "manifest.json"):
+                    (staged / name).replace(OUTPUT / name)
         manifest = json.loads((OUTPUT / "manifest.json").read_bytes())
         for name, digest in manifest["output_sha256"].items():
             if sha256_file(OUTPUT / name) != digest:

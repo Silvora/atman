@@ -1,82 +1,15 @@
-"""为一次独立训练准备输出目录，保留上一次运行的文件。"""
-from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
+"""固定训练目录和写入锁，所有模型阶段共用。"""
+
+from contextlib import contextmanager
 import os
 from pathlib import Path
-import re
-from tempfile import TemporaryDirectory
 
 from filelock import FileLock, Timeout
 
 
-STAMP_FORMAT = "%Y%m%dT%H%M%S%fZ"
-STAMP_PATTERN = r"[0-9]{8}T[0-9]{12}Z"
-
-
-def run_timestamp():
-    stamp = os.environ.get("ATMAN_RUN_TIMESTAMP")
-    if stamp is None:
-        return datetime.now(timezone.utc).strftime(STAMP_FORMAT)
-    if not re.fullmatch(STAMP_PATTERN, stamp):
-        raise ValueError(f"无效的训练时间戳：{stamp}")
-    return stamp
-
-
-def timestamped_output(output, stamp):
-    return output.with_name(f"{output.name}_{stamp}")
-
-
-def output_alias_target(output):
-    """只接受本目录中由训练器发布的时间戳链接。"""
-    if output.is_symlink():
-        target = os.readlink(output)
-        if not re.fullmatch(rf"{re.escape(output.name)}_{STAMP_PATTERN}", target):
-            raise ValueError(f"输出链接应指向同级的时间戳目录：{output}")
-        return target
-    if output.exists() and not output.is_dir():
-        raise ValueError(f"输出路径必须是目录：{output}")
-    return None
-
-
-def publish_run_outputs(outputs):
-    """调用者持有各固定路径的写锁。发布失败时恢复原有入口。"""
-    moved = {}
-    updated = []
-    with ExitStack() as stack:
-        links = {}
-        previous = {}
-        for output, run in outputs.items():
-            previous[output] = output_alias_target(output)
-            directory = Path(stack.enter_context(TemporaryDirectory(dir=output.parent)))
-            new_link = directory / "new"
-            new_link.symlink_to(run.name, target_is_directory=True)
-            links[output] = new_link
-            if previous[output] is not None:
-                (directory / "old").symlink_to(previous[output], target_is_directory=True)
-        try:
-            for output, link in links.items():
-                if previous[output] is None and output.exists():
-                    modified = datetime.fromtimestamp(output.stat().st_mtime, timezone.utc)
-                    archived = timestamped_output(output, modified.strftime(STAMP_FORMAT))
-                    if archived.exists() or archived.is_symlink():
-                        archived = timestamped_output(output, datetime.now(timezone.utc).strftime(STAMP_FORMAT))
-                    if archived.exists() or archived.is_symlink():
-                        raise FileExistsError(f"归档目标已存在：{archived}")
-                    output.rename(archived)
-                    moved[output] = archived
-                link.replace(output)
-                updated.append(output)
-        except BaseException:
-            for output in reversed(updated):
-                if previous[output] is None:
-                    output.unlink()
-                else:
-                    (links[output].parent / "old").replace(output)
-            for output, archived in reversed(moved.items()):
-                archived.rename(output)
-            raise
-    for archived in moved.values():
-        print(f"旧训练产物已移至 {archived}", flush=True)
+def check_directory(path: Path):
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise ValueError(f"输出路径应为实际目录，请先移走链接或文件：{path}")
 
 
 @contextmanager
@@ -119,9 +52,10 @@ def _clear_inactive_marker(marker):
 
 @contextmanager
 def fresh_output_directory(output: Path):
-    """训练写入独立目录，成功后发布固定路径。"""
+    """固定目录独占写入。检查点由 atomic_save 逐个替换，不清空无关文件。"""
     output = output.parent.resolve() / output.name
-    if Path(__file__).resolve().is_relative_to(output.resolve()):
+    check_directory(output)
+    if Path(__file__).resolve().is_relative_to(output):
         raise ValueError(f"训练输出目录包含项目源码：{output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     guard = FileLock(output.with_name(f".{output.name}.writer.lock"))
@@ -130,18 +64,16 @@ def fresh_output_directory(output: Path):
     except Timeout as exc:
         raise FileExistsError(f"已有训练正在写入 {output}") from exc
     try:
-        previous = output_alias_target(output)
-        if previous is None and output.exists():
-            with _lock_directory(output):
-                _clear_inactive_marker(output / ".training.lock")
-        run = timestamped_output(output, run_timestamp())
-        run.mkdir()
-        print(f"本次训练检查点目录：{run}", flush=True)
-        yield run
-        publish_run_outputs({output: run})
+        check_directory(output)
+        output.mkdir(exist_ok=True)
+        with _lock_directory(output):
+            _clear_inactive_marker(output / ".training.lock")
+            for name in ("latest.pt", "best.pt", "latest.pt.tmp", "best.pt.tmp",
+                         "config.json", "model_config.json", "data_manifest.json", "tokenizer.json"):
+                path = output / name
+                if path.is_symlink() or (path.exists() and not path.is_file()):
+                    raise ValueError(f"训练产物应为普通文件：{path}")
+            print(f"本次训练检查点目录：{output}", flush=True)
+            yield output
     finally:
         guard.release()
-
-
-if __name__ == "__main__":
-    print(run_timestamp())

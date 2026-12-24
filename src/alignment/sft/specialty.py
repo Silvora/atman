@@ -1,4 +1,4 @@
-"""在 M 的专项语料中加入来源可回查的公开训练集。"""
+"""在共享专项语料中加入来源可回查的公开训练集。"""
 
 from collections import Counter, defaultdict
 import hashlib
@@ -236,8 +236,16 @@ def prepare(staged):
 
 def main():
     if not BASE.is_file():
-        raise FileNotFoundError(f"{BASE} 缺失，请先准备现有 M 对齐数据。")
+        raise FileNotFoundError(f"{BASE} 缺失，请先准备共享对齐数据。")
     with FileLock(str(OUTPUT) + ".lock"):
+        if OUTPUT.exists():
+            metadata = pq.read_metadata(OUTPUT).metadata or {}
+            old = json.loads(metadata.get(METADATA, b"{}"))
+            if (old.get("base_sha256") == sha256_file(BASE)
+                    and old.get("tokenizer_sha256") == sha256_file(TOKENIZER)
+                    and old.get("download_sha256") == {p.name: sha256_file(p) for p in
+                        (DUREADER, DUEE, RISA, REWRITE, *(RAW / n for n in CQIA))}):
+                return
         with TemporaryDirectory(prefix=".specialty-public-", dir=OUTPUT.parent) as directory:
             staged = Path(directory) / OUTPUT.name
             manifest = prepare(staged)

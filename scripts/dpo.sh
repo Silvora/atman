@@ -6,6 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 usage() {
     cat <<'EOF'
 用法
+  bash scripts/dpo.sh collect [s|m] [cpu|cuda]  可选，从已训练的 SFT 采集错答
   bash scripts/dpo.sh prepare                     准备共享偏好训练集与验证集
   bash scripts/dpo.sh check [s|m] [0,1]  前向检查，无权重更新
   bash scripts/dpo.sh [s|m|both] [0,1]   后台训练，both 依次训练 S 和 M
@@ -18,6 +19,9 @@ EOF
 action=${1:-help}
 case "$action" in
     help|-h|--help) usage; exit 0 ;;
+    collect)
+        if (( $# > 3 )); then usage >&2; exit 2; fi
+        exec python -u -m src.alignment.dpo.pairs --model "${2:-m}" --device "${3:-cpu}" ;;
     prepare)
         shift
         prepare_module=src.alignment.dpo.shared
@@ -105,8 +109,6 @@ else
 fi
 command+=(--config "$config" --device "$backend")
 if [[ "$action" == check ]]; then exec "${command[@]}" --model "$model" --dry-run; fi
-ATMAN_RUN_TIMESTAMP=$(python -m src.run_directory)
-export ATMAN_RUN_TIMESTAMP
 if [[ "$model" == both ]]; then
     if [[ "$action" == --worker ]]; then
         child_pid=
@@ -134,9 +136,5 @@ else
     if [[ "$action" == --worker ]]; then exec "${command[@]}"; fi
 fi
 
-mkdir -p outputs/logs
-log="$PWD/outputs/logs/dpo_${model}_${ATMAN_RUN_TIMESTAMP}.log"
-set -o noclobber
-: >"$log"
-nohup "${command[@]}" </dev/null >>"$log" 2>&1 &
-printf '后台 PID：%s\n查看进度：tail -f %q\n' "$!" "$log"
+exec python -B -m src.background "outputs/logs/dpo_${model}.log" \
+    "${command[@]}"

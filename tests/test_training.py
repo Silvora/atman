@@ -35,6 +35,7 @@ class TrainingTests(unittest.TestCase):
         source = cls.root / "fixture.parquet"
         pq.write_table(pa.table({"text": rows}), source)
         config = json.loads((ROOT / "configs/tokenizer.json").read_text())
+        config.pop("supplement_dir", None)  # 本地测试只使用生成的 Parquet。
         config.update(source=str(source), source_sha256=sha256_file(source), processed_dir="processed",
                       tokenized_dir="tokens", tokenizer_dir="tokenizer", min_frequency=1,
                       validation_fraction=0.1, test_fraction=0.1)
@@ -145,10 +146,12 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual((result["step"], result["tokens_seen"]), (1, 64))
         state = torch.load(latest, weights_only=True)
         self.assertEqual(state["progress"], result)
-        logs = sorted(Path(config["log_dir"]).glob("fresh-run_*.jsonl"))
-        self.assertEqual(len(logs), 2)
-        first_events = [json.loads(log.read_text().splitlines()[0]) for log in logs]
-        self.assertEqual([(r["event"], r["step"]) for r in first_events], [("start", 0), ("start", 0)])
+        logs = list(Path(config["log_dir"]).glob("*.jsonl"))
+        self.assertEqual(logs, [Path(config["log_dir"]) / "fresh-run.jsonl"])
+        records = [json.loads(line) for line in logs[0].read_text().splitlines()]
+        self.assertEqual([r["step"] for r in records if r["event"] == "start"], [0])
+        self.assertEqual(max(r["step"] for r in records), 1)
+        self.assertFalse(latest.parent.is_symlink())
 
     def test_model_dimensions_from_training_config(self):
         path, config = self.config("custom-architecture")

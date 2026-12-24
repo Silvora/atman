@@ -1,6 +1,7 @@
 {
   "source": "data/raw/pretrain_mini.parquet",
   "source_sha256": "146dfc88175351516e82c5d3205a3f0928ce6cc9758bb12a30ddff45897e7949",
+  "supplement_dir": "data/processed/pretrain_zh",
   "text_column": "text",
   "processed_dir": "data/processed/pretrain",
   "tokenized_dir": "data/tokenized/pretrain",

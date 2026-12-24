@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 
-from .calculator import normalize_expression
-from .tools import clock, converter
+from ..harness.tools.calculator import normalize_expression
+from ..harness.mcp.client import NAME, unique_object
+from ..harness.tools import clock, converter
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,7 @@ def calculation(expression, unit=""):
     return Decision("rule", tool="calculator", arguments={"expression": expression}, unit=unit)
 
 
+TASK_COMMANDS = frozenset(("plan", "auto", "team", "pause", "resume", "tasks", "discard"))
 PREFIX = re.compile(r"^(?:请)?(?:帮我)?(?:用计算器(?:计算|算)?|计算(?!机)|算一算|算算|算(?!法)|求值)(?:一下)?\s*[:：]?\s*")
 SUFFIX = re.compile(r"(?:等于多少|是多少|等于几|得多少|[=＝])?\s*[?？。!！]?\s*(?:[,，]?\s*只(?:写|输出|给)(?:数字|结果|答案))?[。！]?$")
 DATE = re.compile(r"(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{4})")
@@ -37,8 +40,53 @@ PRICE = re.compile(
 ASK_EXPRESSION = Decision("clarify", "请提供完整的四则运算式，例如 (35+7)÷6。")
 
 
+def mcp_route(text):
+    """只接受用户主动发出的整行命令，避免将引用或普通 JSON 当作调用。"""
+    match = re.fullmatch(r"(/files|/read|/fetch|/mcp|列出文件|读取文件|读取网页)(?:[ \t:：]+([^\r\n]+))?", text)
+    if not match:
+        return None
+    command, value = match.groups()
+    if command in ("/fetch", "读取网页"):
+        if not value or not re.fullmatch(r"https://\S+", value, re.I):
+            return Decision("clarify", "请提供一个完整的 HTTPS 网址，例如 /fetch https://example.com/")
+        return Decision("mcp", tool="mcp.web.fetch", arguments={"url": value})
+    if command == "/mcp":
+        if not value:
+            return Decision("mcp")
+        target, _, raw = value.partition(" ")
+        try:
+            service, name = target.split(".")
+            args = json.loads(raw or "{}", object_pairs_hook=unique_object)
+            if not NAME.fullmatch(service) or not NAME.fullmatch(name) or not isinstance(args, dict):
+                raise ValueError
+            json.dumps(args, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, RecursionError):
+            return Decision("clarify", '用法示例 /mcp files.read_file {"path":"agents.md"}')
+        return Decision("mcp", tool="mcp." + target, arguments=args)
+    if command in ("/files", "列出文件"):
+        return Decision("mcp", tool="mcp.files.list_files", arguments={"path": value or "."})
+    if not value:
+        return Decision("clarify", "请提供相对路径，例如 /read agents.md")
+    return Decision("mcp", tool="mcp.files.read_file", arguments={"path": value})
+
+
 def route(prompt, pending=None, last_result=None):
     text = prompt.strip()
+    command = re.fullmatch(
+        r"(/auto|/team|/tasks|/pause|/resume|/discard|/search|搜索|联网搜索|/rag|知识库|/remember|记住|/memory|查看记忆|/recall|回忆|/forget|忘记|/plan|规划)"
+        r"(?:[ \t:：]+([^\r\n]+))?", text)
+    if command:
+        name, value = command.groups()
+        name = {"搜索": "search", "联网搜索": "search", "知识库": "rag", "记住": "remember",
+                "查看记忆": "memory", "回忆": "recall", "忘记": "forget", "规划": "plan"}.get(name, name.lstrip("/"))
+        if not value and name not in ("memory", "recall", "tasks", "resume"):
+            return Decision("clarify", "请在命令后输入内容。")
+        if name == "search":
+            return Decision("mcp", tool="mcp.search.search_web", arguments={"query": value})
+        target = name if name in TASK_COMMANDS or name == "rag" else "memory"
+        return Decision(target, arguments={"action": name, "value": value or ""})
+    if command := mcp_route(text):
+        return command
     if len(text) > 2048:
         return ASK_EXPRESSION if PREFIX.match(text) or re.fullmatch(r"[0-9+*/(). ×÷−（）-]+", text) else Decision("chat")
     if text.startswith(("{", "[", '"', "“", "‘", "「", "『", "`")):

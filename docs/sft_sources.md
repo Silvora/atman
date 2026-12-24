@@ -8,15 +8,14 @@ S 和 M 共用覆盖 22 类任务的基础专项 SFT 语料。语料组合公开
 
 在仓库根目录执行，使用预训练时生成的 `outputs/tokenizer/tokenizer.json`。下载脚本将原始文件放入 `data/raw/`，校验大小和 SHA-256，复用已校验的文件。[下载清单与固定版本](../scripts/download_data.sh)
 
-首次构建先清洗 MiniMind。清洗器按种子 42 划分有效对话，约 98% 写入 `data/processed/minimind/train.jsonl`。已有同一固定版本的训练划分时可以复用，也可以用 `--train /path/to/train.jsonl` 指定位置。
+准备命令自动清洗 MiniMind 并生成共享缓存，不启动模型训练。需要预训练下载步骤中的留出文件和正式词表。22 类基础表是中间文件，最终混合数据还包含 LogiQA、学校记录和零售对话。LogiQA 按训练题干固定分配给 SFT 或 DPO，排除上游验证和测试题干。下表为历史构建统计，本次实际数量以生成的清单为准。
 
 ```bash
 bash scripts/download_data.sh --sft
-python -m src.alignment.sources.minimind
-python -m src.alignment.sft.multitask
+bash scripts/sft.sh prepare m
 ```
 
-成品为 `data/raw/sft_multitask_full_zh.parquet`。每条包含对话 `messages`、任务 `task`、来源 `source` 和原文定位 `source_ref`。构建器扫描下表固定版本的原始训练文件，每个任务和来源均无条数上限。[构建实现](../src/alignment/sft/build_multitask.py)
+中间表为 `data/raw/sft_multitask_full_zh.parquet`。每条包含对话 `messages`、任务 `task`、来源 `source` 和原文定位 `source_ref`。构建器扫描下表固定版本的原始训练文件，每个任务和来源均无条数上限。[构建实现](../src/alignment/sft/build_multitask.py)
 
 每个来源按任务定义提取独立实例。例如，一段日常对话可以提供多个有上下文的回复，一个有标注的槽值变更可以提供一道追忆题。同一事实的不同模板、重叠窗口和字段排列不会穷举。成品保留通过以下检查的样本。
 

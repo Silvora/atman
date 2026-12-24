@@ -1,5 +1,6 @@
 """从公开的市民通知和文化节目档案构建可追溯的短通知。"""
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 import hashlib
 import html
 import json
@@ -107,6 +108,7 @@ def event_example(record):
 
 
 def rows(raw):
+    from .structured import record_bucket
     source = Path(raw) / SOURCE_FILE
     expected = json.loads(MANIFEST.read_text(encoding='utf-8'))['sha256']
     with source.open('rb') as stream:
@@ -116,6 +118,8 @@ def rows(raw):
     with source.open(encoding='utf-8') as stream:
         for line in stream:
             record = json.loads(line)
+            if record['source'] == LCSD and record_bucket('event-venue:' + record['venueid']) < 30:
+                continue
             example = macao_example(record) if record['source'] == MACAO else event_example(record)
             if example:
                 prompt, answer, ref = example
@@ -139,7 +143,7 @@ def get_bytes(url, params):
         try:
             with urlopen(endpoint+'?'+urlencode(params), timeout=35) as response:
                 return response.read()
-        except OSError:
+        except (OSError, HTTPException):
             if attempt == 3:
                 raise
             time.sleep(2 ** attempt)

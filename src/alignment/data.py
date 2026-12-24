@@ -237,8 +237,12 @@ def prepare_data(train_path: Path, validation_path: Path | None, tokenizer_path:
                 if previous.exists():
                     shutil.rmtree(previous)
                 return manifest
-            if differences != {"deduplicate_conversations"} or "deduplicate_conversations" in manifest:
-                raise ValueError(f"已有 SFT 缓存与输入或配置不符。可使用新的 --output-dir：{output_dir}")
+            # 只替换完整的已知缓存，保留目录中可能由用户放入的其他文件。
+            expected = {f"{split}.{ext}" for split in SPLITS for ext in ("tokens", "index")}
+            if (set(manifest.get("files_sha256", {})) != expected or output_dir.is_symlink()
+                    or {p.name for p in output_dir.iterdir()} != expected | {"manifest.json"}):
+                raise ValueError(f"SFT 缓存目录含未知文件或结构不完整，未覆盖：{output_dir}")
+            print(f"SFT 输入或配置已更新，将重新编码 {output_dir}", flush=True)
 
         # 中断后重跑会在相同的暂存文件中重新编码。锁覆盖检查、写入与发布全过程。
         staging.mkdir(exist_ok=True)

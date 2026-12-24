@@ -1,4 +1,4 @@
-"""从公开标注和 M 模型实测错答构建可核验的偏好对。"""
+"""从公开标注和 S、M 模型实测错答构建可核验的偏好对。"""
 
 import argparse
 import csv
@@ -6,7 +6,7 @@ import json
 import random
 import re
 from collections import Counter
-from itertools import chain, combinations, pairwise
+from itertools import chain, combinations, islice, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -21,12 +21,11 @@ from ..sources.writing import request_revisions, revision_examples
 from ..data import ROOT, load_sft_tokenizer
 from ..sft.multitask import excluded_prompts, normalized, user_keys
 from ..evaluate import encode_history, evaluate_batch
-from ..sources.structured import PHONE, TRAIN_MEMBER, belief, pick, text
+from ..sources.structured import PHONE, TRAIN_MEMBER, belief, pick, text, record_bucket
 
 
 RAW = ROOT / "data/raw"
 TOKENIZER = ROOT / "outputs/tokenizer/tokenizer.json"
-OUTPUT = RAW / "dpo_m_verified_errors.jsonl"
 # 与 scripts/download_data.sh 中固定版本的校验一致。
 SOURCES = {
     "tableqa_train_tables.jsonl": "251b8240f8cf1ef5341a44023fabd33c289b4e33ce09690650508f730924de67",
@@ -118,15 +117,17 @@ def revision_candidates(raw, count):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--model", choices=("s", "m"), default="m")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--tables", type=int, default=320, help="最多抽取多少张独立训练表")
     parser.add_argument("--dialogues", type=int, default=220, help="最多抽取多少段独立的真实改口对话")
     parser.add_argument("--multiturn-only", action="store_true", help="只收集有历史的字段追问和多轮修改")
     args = parser.parse_args()
+    args.output = args.output or RAW / f"dpo_{args.model}_verified_errors.jsonl"
     checkpoint = args.checkpoint
     if checkpoint is None:
-        checkpoint = ROOT / load_config(ROOT / DPO_CONFIG, "m")["parent_checkpoint"]
+        checkpoint = ROOT / load_config(ROOT / DPO_CONFIG, args.model)["parent_checkpoint"]
     if min(args.tables, args.dialogues) < 1:
         parser.error("请指定正的原表、对话采样数")
     torch.set_num_threads(min(8, torch.get_num_threads()))
@@ -135,16 +136,18 @@ def main():
             raise ValueError(f"公开训练源校验失败：{name}")
     fingerprint = sha256_file(checkpoint)
     state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
-    if (state["stage"] != "targeted_sft" or state["model_config"]["size"] != "m"
+    if (state["stage"] not in ("targeted_sft", "sft") or state["model_config"]["size"] != args.model
             or state["tokenizer_sha256"] != sha256_file(TOKENIZER)):
-        raise ValueError("需要与当前词表一致的专项 M 权重")
+        raise ValueError("需要与当前规格和词表一致的 SFT 权重")
     model = AtmanLM(ModelConfig(**state["model_config"]))
     model.load_state_dict(state["model"])
     model.eval().to(args.device)
     tokenizer, ids = load_sft_tokenizer(TOKENIZER)
     blocked = excluded_prompts(ROOT)
     counts = Counter()
-    table_cases = table_candidates(RAW, args.tables)
+    # 不在保留题上生成负例，采集额度只统计 DPO 训练记录。
+    table_cases = islice((c for c in table_candidates(RAW, None)
+                          if 6 <= record_bucket(c["group"]) < 30), args.tables)
     if args.multiturn_only:
         table_cases = (case for case in table_cases if len(case["messages"]) > 1)
     cases = [*table_cases, *revision_candidates(RAW, args.dialogues)]
@@ -181,7 +184,7 @@ def main():
                         counts["correct_or_equivalent"] += 1
                         continue
                     item = {k: result[k] for k in ("source", "source_ref", "group", "task", "messages")}
-                    item.update(chosen=chosen, rejected=rejected, source_sha256=SOURCES[item["source"]],
+                    item.update(model_size=args.model, chosen=chosen, rejected=rejected, source_sha256=SOURCES[item["source"]],
                                 checkpoint_sha256=fingerprint, checkpoint_step=state["step"],
                                 decoding="greedy-fp32", stop_reason=result["stop_reason"])
                     out.write(json.dumps(item, ensure_ascii=False) + "\n")

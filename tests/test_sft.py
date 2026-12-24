@@ -86,8 +86,9 @@ class SFTDataTests(unittest.TestCase):
                 if config is dpo:
                     dpo_train.train(config, device, 0, 1, dry_run=True)
                     self.assertEqual(latest.read_bytes(), b"incomplete previous run")
-                    self.assertEqual(len(list(self.root.glob("dpo_*"))), 1)
+                    self.assertEqual(list(self.root.glob("dpo_*")), [])
                 run(config)
+                self.assertFalse(latest.parent.is_symlink())
                 fresh = torch.load(latest, weights_only=True)
                 self.assertEqual(fresh["step"], expected_steps)
                 self.assertEqual(next(iter(fresh["optimizer"]["state"].values()))["step"].item(), expected_steps)
@@ -131,6 +132,19 @@ class SFTDataTests(unittest.TestCase):
             self.assertTrue(kept)
             targets.extend(kept)
         self.assertEqual(targets, [self.vocab["long"]] * 80 + [self.vocab["tail"], self.vocab["<|end|>"]])
+
+    def test_rebuild_changed_source_and_protect_unrelated_files(self):
+        first = self.write_dialogue("first", [("user", "question"), ("assistant", "first")])
+        second = self.write_dialogue("second", [("user", "question"), ("assistant", "second")])
+        self.prepare(first)
+        old = (self.cache / "manifest.json").read_bytes()
+        self.prepare(second)
+        self.assertNotEqual((self.cache / "manifest.json").read_bytes(), old)
+        other = self.cache / "notes.txt"
+        other.write_text("keep", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.prepare(first)
+        self.assertEqual(other.read_text(encoding="utf-8"), "keep")
 
     def test_padding_and_reusing_completed_cache(self):
         source = self.write_dialogue("short", [("user", "question"), ("assistant", "first")])

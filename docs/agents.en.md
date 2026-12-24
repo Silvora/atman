@@ -2,7 +2,7 @@
 
 [中文](agents.md) · English · [Project home](../README.en.md)
 
-S and M share a Python runtime. The first release handles ordinary conversation, explicit arithmetic, and requests with missing arguments. Each user turn can invoke at most one local read-only tool. No retraining is required.
+S and M share an agent runtime. Both the CLI and the web app support model-directed tool use, role coordination, search, document retrieval and saved notes.
 
 ## Quick start
 
@@ -18,7 +18,62 @@ On a trusted LAN, run `bash scripts/agent_web.sh --host 192.168.1.10` and open `
 
 You can also run `serve .` from `web/`. The page connects to port 8765 on the host in the browser address bar. If the static page uses a port other than 3000, pass that port to the Agent server with `--web-port`. With Agent off, the browser runs exported ONNX models independently.
 
-Try `现在几点？` (Beijing time by default), `纽约现在几点？` or `2.5 公里等于多少米？`. The local tools cover arithmetic, dates, time and conversions for length, mass, duration and volume. Agent chat uses greedy decoding with a default of 128 new tokens and a Web limit of 448. Stopping generation discards the current turn.
+Try `现在几点？` (Beijing time by default), `纽约现在几点？` or `2.5 公里等于多少米？`. The local tools cover arithmetic, dates, time and conversions for length, mass, duration and volume. Agent chat uses greedy decoding with a default of 128 new tokens and a Web limit of 448. Stopping ordinary chat discards the current turn. Committed memory changes persist.
+
+### Optional read-only MCP tools
+
+Run these commands from the project root. The last two lines are separate entry points for the terminal and browser.
+
+```bash
+python -m pip install -r requirements-mcp.txt
+bash scripts/agent.sh s --mcp-root docs --prompt '/files'
+bash scripts/agent_web.sh --mcp-root docs --mcp-fetch
+```
+
+Switch on **Agent** in the browser. S and M share the same tools. Enter one command per turn.
+
+| Command | Result |
+| --- | --- |
+| `/mcp` | Show the local allowlist |
+| `/files` or `列出文件` | List folders and documents under the selected root |
+| `/read agents.md` or `读取文件 agents.md` | Display the document verbatim |
+| `/mcp files.read_file {"path":"agents.md"}` | Invoke the same tool with explicit JSON arguments |
+| `/fetch https://example.com/` or `读取网页 https://example.com/` | Read the title, final URL and text of a public page |
+
+Web access is off by default. Enable it independently with `--mcp-fetch`. For a terminal check, run `bash scripts/agent.sh m --mcp-fetch --prompt '/fetch https://example.com/'`. The equivalent tool command is `/mcp web.fetch {"url":"https://example.com/"}`.
+
+The server fetches only the supplied URL, without cookies, login or JavaScript. Use a public HTTPS hostname on port 443. The client checks DNS results for each of up to three redirects. HTML and plain text responses are limited to 1 MiB before and after decompression. Output over 24 KiB is marked and shortened. The URL appears in the tool record, so keep credentials out of it. Page content is displayed directly and excluded from subsequent prompts.
+
+File access is off by default. The bundled Linux/macOS server accepts relative paths to UTF-8 Markdown and plain text files up to 24 KiB. Hidden entries, links and parent traversal are rejected. Only share a dedicated directory. Everyone who can reach the unauthenticated web service can use the enabled tools. MCP output stays out of model history and cannot trigger further calls.
+
+To connect another trusted [stdio service](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), pass `--mcp-config .local/mcp.json` to either script. This example exposes only the directory listing from a second service.
+
+```json
+{"manuals":{"command":["python","-B","-m","src.harness.mcp.filesystem","docs"],"read_only_tools":["list_files"]}}
+```
+
+Try `/mcp manuals.list_files {"path":"."}`. The names `files`, `web` and `search` are reserved. Each call starts a process in the project root, initializes the session, checks the [tool definition](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) and calls the tool once. The client requires an explicit read-only hint and checks arguments against the schema. It accepts text up to 24 KiB. The protocol deadline is 14 seconds for search, 12 seconds for web pages and 5 seconds for other tools with up to 3 extra seconds for cleanup. Only configure trusted programs. They run with your account permissions and the tool hints provide no sandbox.
+
+### Search, retrieval, memory and planning
+
+After installing the MCP dependencies, run `bash scripts/agent_web.sh --all` or `bash scripts/agent.sh m --all`. The default document and knowledge folder is `docs/`. Use `--mcp-root` for the shared folder and `--knowledge` for a separate knowledge base. The web API has no login. Share only public documents on trusted networks.
+
+| Input | Behavior |
+| --- | --- |
+| `/search PyTorch` | Return up to five results, with titles, links and available snippets |
+| `/rag 词表有多少项` | Look up relevant passages and cite the file and line |
+| `/remember 我的代号是海星` | Save one note explicitly |
+| `/memory` · `/recall 代号` · `/forget 1` | List, filter or delete by ID |
+| `/plan 搜索 PyTorch` | Search, fetch the first project's website or result URL, then extract key sentences |
+| `/plan 12*3 \| 上一步+4` | Chain two calculations to get 40 |
+
+**Search**. With `--mcp-search`, keywords go to GitHub repository search and Crossref title search. Each provider may time out or rate-limit requests. Partial results name the unavailable provider. For general web results, use `--searxng https://search.example.org/search` with your own public HTTPS [SearXNG JSON endpoint](https://docs.searxng.org/dev/search_api.html). This replaces both providers. Avoid private queries.
+
+**Retrieval**. With `--knowledge docs`, startup indexes UTF-8 Markdown and TXT documents in memory. Restart after edits. The limits are 1 MiB per document, 4 MiB total, 5,000 entries and 20,000 passages. A binary term-frequency BM25 variant ranks up to three passages. The runtime trims reference text to the token budget and accepts a model quote only when it occurs in a passage and shares query terms. Otherwise it shows original passages. No match yields a notice. Text matching alone cannot establish factual accuracy.
+
+**Memory**. With `--memory`, only explicit save and delete commands modify notes. Up to two relevant notes can accompany ordinary chat. Tool requests never receive saved notes. Each space holds 64 notes of up to 200 characters in the local plaintext SQLite database `.local/memory.sqlite3`. The CLI has its own space. The browser stores a random credential per page origin and API URL. S and M reuse it across new chats. Delete notes before clearing browser storage. Losing the credential loses access, while the records remain on disk. Avoid secrets.
+
+**Planning** accepts steps separated by spaces and a pipe, as in `/plan 搜索 PyTorch | 读取第2条 | 摘要`. When given only a search goal, the planner can try another candidate after a fetch failure. Explicit ranks are binding. Retrieved content cannot create more steps.
 
 ### Command line and Python
 
@@ -34,7 +89,7 @@ Use `/reset` to clear the session and `/quit` to exit. Chat loads `outputs/check
 Each Python instance owns one session. The following example runs without weights.
 
 ```python
-from src.agents.runtime import Agent
+from src.agents.agent import Agent
 
 agent = Agent("s")
 print(agent.ask("算总价，每件 12 元")["answer"])  # 需要买几件？
@@ -42,93 +97,45 @@ print(agent.ask("3 件")["answer"])              # 36 元
 print(agent.ask("上一题的结果是什么？")["answer"])  # 36 元
 ```
 
-An immediate request to repeat the result returns the last verified value without a new call. The two-second tool timeout limits waiting. A running read-only handler may finish later and its result is discarded.
+An immediate request to repeat the result returns the last verified value without a new call. Built-in tools have a two-second timeout. A running read-only handler may finish later and its result is discarded.
 
-## Design rationale
+## Tasks and coordination
 
-The existing [calculator](../src/agents/calculator.py) parses a model-generated JSON call, evaluates an arithmetic expression, and passes the result back to the model. The [test](../tests/test_calculator.py) exercises this flow with scripted replies. In a small trial with four arithmetic prompts, each model produced zero valid calls. This motivates a path that can handle explicit calculations independently of model-generated calls.
+Run these examples from the repository root with either model size. The local examples work without weights.
 
-The first release uses rules to recognize explicit expressions and return the calculated value directly. Ordinary chat keeps its existing prompt. Autonomous tool selection will be evaluated separately.
-
-## Request flow
-
-```mermaid
-flowchart TD
-    A["CLI / application"] --> B["Runtime · read session"]
-    B --> C{"Router"}
-    C -->|Chat| D["Context budget → S or M"]
-    C -->|Missing arguments or unclear intent| E["Ask for clarification or explain scope"]
-    C -->|Explicit tool request| F["Registry · validate name, arguments and permissions"]
-    F -->|Allowed| G["Executor · enforce deadline"]
-    F -->|Denied| H["Return error"]
-    G -->|Success| I["Validate and format result"]
-    G -->|Failure or timeout| H
-    D --> J["Return response and update session"]
-    E --> J
-    H --> J
-    I --> J
+```bash
+bash scripts/agent.sh m --prompt '/team 12*3 | 上一步米换算成厘米' --json
+bash scripts/agent.sh m --prompt '/pause 12*3 | 上一步+4'
+bash scripts/agent.sh m --prompt '/resume'
 ```
 
-| Input | Decision | Response |
-| --- | --- | --- |
-| 计算 17×23，只写数字 | Extract the entire expression and call the calculator | `391` |
-| 订单号 017，取餐号 023，只写取餐号。 | Chat, preserving the leading zero | Model reply without a calculator call |
-| 算总价，每件 12 元 | Keep the unit price and ask for the quantity | 需要买几件？ |
-| Next turn in the same session, “3 件” | Use the pending price and supplied quantity | `36 元`, then clear pending arguments |
-| 计算 1÷0 | Reject invalid arithmetic | Explain that the divisor cannot be zero |
-
-The router accepts complete expressions and explicitly supported templates. The total-price template handles unit price times quantity. Detected discounts, mixed units or complex word problems prompt a clarification. Unrecognized requests go to chat. Dates, identifiers, quoted expressions and pasted JSON do not trigger automatic execution.
-
-## Modules and dependencies
-
-The initial design uses one process with lazy model loading. Choosing S or M affects only the inference adapter. Deterministic calculations can skip model loading. The implementation lives in [src/agents/](../src/agents/).
-
-| Module | Responsibility |
+| Input | Behavior |
 | --- | --- |
-| `runtime.py` | Handle one request, session state, call limits, deadlines and the final response |
-| `router.py` | Use the current input and pending arguments to choose chat, clarification or a tool request |
-| `registry.py` | Store tool names, input and output constraints, permissions and handlers. Reject duplicate registrations and unknown names |
-| `inference.py` | Adapt tokenizer, checkpoint and generation interfaces. Return text, completion status and stop reason |
-| `calculator.py` | Reuse the [rational arithmetic evaluator](../src/alignment/sources/math.py) and separate computation from dialogue handling |
-| `tools/` | Local clock and unit conversion tools |
-| `server.py` | Serve the page and API, manage sessions and cancel requests |
+| `/team 12*3 \| 上一步米换算成厘米` | The math agent obtains 36. After review, the units agent converts 36 meters to 3600 centimeters. |
+| `/auto 三盒各有十二支笔，一共有几支？` | The model selects a local tool based on the goal, observations and errors. Requires weights. |
+| `/pause 12*3 \| 上一步+4` | Execute one step and save. You can also put `/team` or `/auto` after `/pause`. |
+| `/tasks` | List tasks for this client and model size. |
+| `/resume ID` | Continue from the latest saved step. Omit the ID when only one task exists. |
+| `/discard ID` | Delete the specified task. |
 
-### Call contract
+**Coordination** uses rule-based math, units, clock and review agents. A coordinator assigns each subtask. Review checks the arithmetic, unit relationship or date format before handoff. All roles share one budget and require no extra model weights. Conversions require an integer or a terminating decimal. Review cannot establish that the goal was interpreted correctly.
 
-Calls retain the calculator's existing JSON format. The runtime generates request IDs and records the origin of each call. External input cannot grant permissions.
+**Model decisions** are enabled by `/auto`. Each turn accepts one complete JSON action such as `{"tool":"calculator","arguments":{"expression":"12*3"}}`. The model signals completion with `{"finish":true}`, and the runtime returns the last tool result. Explicit single-step requests end after checking the arguments and running the tool. Ordinary chat never executes generated JSON. Even with `--all`, the model can select only the calculator, clock and converter. Files, network, MCP and memory require explicit commands. Evaluate model tool selection and argument accuracy separately.
 
-```json
-{"tool":"calculator","arguments":{"expression":"17*23"}}
-```
+**Execution and recovery** allow 35 seconds per run, four completed steps, two corrections, six tool attempts and six model decisions per task. Decisions share a 512-token generation budget. Each turn is capped at 128 tokens or the lower user limit. Truncated and unauthorized requests stop immediately. Recoverable argument errors are fed back to the model. Repeated completed calls are blocked.
 
-The tool returns `{"result":"391"}`. The runtime validates the result and returns a response that separates the displayed answer from the execution record.
+Press Ctrl+C in the CLI or Stop in the browser to pause a local task. An in-flight read-only handler can still finish. Resuming skips saved steps and retains the counters and token budget. The time limit restarts. File, web and search plans support cancellation only. External results stay out of the task database.
 
-```json
-{"request_id":"b8f25630320d4f1f99062a5bf305c9d1","status":"ok","answer":"391","route":"rule","tool_call":{"tool":"calculator","arguments":{"expression":"17*23"},"result":"391"},"stop_reason":"tool_result"}
-```
+The CLI and browser store local goals, steps and counters in plaintext in `.local/tasks.sqlite3`. The browser uses a random local credential. Clients and model sizes have separate task spaces. Resetting the chat preserves unfinished tasks. Each space holds up to eight tasks. Completed tasks are removed and records inactive for 24 hours expire on the next access. After a process crash, allow up to 90 seconds for the lease to expire. With browser storage disabled or a default Python instance, recovery is limited to the current session. Avoid sensitive inputs.
 
-- `status` is one of `ok`, `clarify`, `error` or `truncated`. Responses without a tool call set `tool_call` to `null`.
-- `route` distinguishes rule-based calls (`rule`), conversation (`chat`), clarification (`clarify`) and future model-selected calls (`model`). JSON in a normal chat reply never triggers execution.
-- Tool failures end the turn with an explanation and an error code such as `invalid_arguments` or `timeout`. The model cannot invent a replacement result. Generation at the token limit returns `truncated` and incomplete calls are discarded.
+## Code layout
 
-## Session and execution boundaries
+| Directory | Responsibility |
+| --- | --- |
+| [src/agents](../src/agents/) | Routing, planning, delegation, review, knowledge retrieval and prompts |
+| [src/harness](../src/harness/) | Inference, context, sessions, recovery, permissions, budgets, traces, tools and MCP |
+| [src/api](../src/api/) | CLI, HTTP, model reuse and cancellation |
 
-- **Session state** keeps recent complete exchanges and one pending request per session. Accept a matching clarification only on the next turn. Clear pending arguments on cancellation, topic change, completion or reset.
-- **Context** includes role tokens and uses the actual tokenizer. Initially reserve 128 of the 512 tokens for generation, leaving 384 for input. Preserve system instructions, the current question and required results. Remove the oldest complete exchanges first. If the input still exceeds the limit, ask for a shorter request. Rule-based replies consume no generation tokens.
-- **Tools** run only when allowed by the registry. The calculator retains the 160-character limit and rejects duplicate keys, extra fields, unsupported operators and division by zero. Tool outputs are data and cannot initiate another call. Default logs capture only request ID, model, route, tool, latency and status.
+Use `--json` or expand the execution record in the browser. Single calls appear in `tool_call`. For multi-step responses, `steps` includes roles, sources, arguments and results, `events` records completions, reviews, errors and timing, and `usage` tracks consumption. Paused tasks return `status=paused` and `task_id`.
 
-## Extension plan
-
-| Stage | Capability | Integration point |
-| --- | --- | --- |
-| MCP | A client adapter for allowed external tools, with names scoped by service, deadlines and response size limits | Registry and executor |
-| Retrieval and memory | Fit source-attributed passages into the remaining token budget. Require separate consent for persistent memory and support inspection and deletion | Context management |
-| Model selection of tools and multi-step tasks | Validate model proposals through the same checks. Bound total steps and elapsed time, and detect repeated calls | Router and runtime |
-
-External writes are disabled by default. Future write operations require confirmation of the target and arguments. Consider tool-specific fine-tuning only if autonomous calling evaluations show a need.
-
-## Acceptance tests
-
-1. **Rule tests** cover parentheses, fractions, negative numbers, division by zero, oversized expressions, missing arguments, session isolation and false triggers on identifiers. [Automated tests](../tests/test_agents.py) cover expected results and rejected calls. Invalid arguments are blocked before invocation. Division by zero detected during evaluation returns an error.
-2. **End-to-end tests** compare the model alone, rule-assisted operation and future autonomous calling on the same held-out prompts. Report tool selection accuracy, argument accuracy, false invocation rate, final answer accuracy and latency separately. Score explicit arithmetic and word problems separately.
-3. **Chat regression tests** reuse the [existing suites](sft.en.md#evaluation) with fixed weights and decoding settings for each model. Check greetings, extraction, follow-up questions and natural stopping. Inspect every new unintended call. Credit rule-assisted answers only to the system.
+[Runtime tests](../tests/test_harness.py) use scripted model replies to exercise protocol handling, recovery and rejection paths. Measuring actual tool selection accuracy requires the corresponding model weights.

@@ -1,4 +1,4 @@
-"""清理专项 SFT 与通用 SFT 的重复，并合并 M 的公开后训练样本。"""
+"""清理专项 SFT 与通用 SFT 的重复，并合并共享的公开后训练样本。"""
 
 from collections import Counter
 from contextlib import ExitStack
@@ -21,9 +21,8 @@ from ..sources.math import NUMBER, equation_value
 
 RAW = ROOT / "data/raw"
 OUTPUT = COMPARISON.with_name("sft_specialty")
-BASE_SPECIALTY = RAW / "sft_multitask_full_zh.parquet"
 MAX_SEQ_LEN = 512
-FILTER_VERSION = 4
+FILTER_VERSION = 5
 ARITHMETIC = re.compile(r"[0-9(][0-9.+*/() \-]*[0-9)]")
 POEM = re.compile(r"^(.+《[^》]+》)里，「([\u3400-\u9fff]{5}|[\u3400-\u9fff]{7})」的下一句是什么？只写下一句。$")
 BROKEN_PASSAGE = re.compile(r"<[^>]+>|https?://|\ufffd|学名[：:][，。,]|[◆■□]{2,}")
@@ -226,15 +225,12 @@ def write_specialty(destination, base, general, supplements):
     removed = Counter(train=0, validation=0, specialty=0)
     seen = set()
     with ExitStack() as stack:
-        original, previous = (stack.enter_context(pq.ParquetFile(path)) for path in (base, BASE_SPECIALTY))
-        base_rows = original.metadata.num_rows + previous.metadata.num_rows
+        original = stack.enter_context(pq.ParquetFile(base))
+        base_rows = original.metadata.num_rows
         schema = original.schema_arrow
         writer = stack.enter_context(pq.ParquetWriter(destination, schema, compression="zstd"))
         supplemental = pa.Table.from_pylist(list(supplements), schema=schema).to_batches(max_chunksize=4096)
-        added_from_previous = 0
-        for label, batches in (("primary", original.iter_batches(batch_size=4096)),
-                               ("previous", previous.iter_batches(batch_size=4096)),
-                               ("supplemental", supplemental)):
+        for batches in (original.iter_batches(batch_size=4096), supplemental):
             for batch in batches:
                 keep = []
                 for index, messages in enumerate(batch.column("messages").to_pylist()):
@@ -254,24 +250,22 @@ def write_specialty(destination, base, general, supplements):
                     # 来源列与训练文本保留原样，统一底表的列顺序与类型。
                     selected = batch.select(schema.names).take(pa.array(keep, type=pa.int32()))
                     writer.write_table(pa.Table.from_batches([selected]).cast(schema))
-                if label == "previous":
-                    added_from_previous += len(keep)
-    return base_rows, added_from_previous, dict(removed)
+    return base_rows, dict(removed)
 
 
 def prepare(staged, base, comparison_evaluation):
     blocked = heldout_prompts(comparison_evaluation)
     tokenizer, ids = load_sft_tokenizer(TOKENIZER)
     supplements, stats = collect(blocked, tokenizer, ids)
-    remove_existing(supplements, stats, (base, BASE_SPECIALTY, GENERAL))
+    remove_existing(supplements, stats, (base, GENERAL))
     if not supplements:
         raise ValueError("公开后训练来源没有可新增的专项样本")
-    base_rows, recovered, removed = write_specialty(staged / "train.parquet", base, GENERAL, supplements.values())
+    base_rows, removed = write_specialty(staged / "train.parquet", base, GENERAL, supplements.values())
     by_task = Counter()
     for row in supplements.values():
         by_task[row["task"]] += 1
         stats[row["source"]]["accepted"] += 1
-    return dict(input_base_rows=base_rows, recovered_from_previous=recovered,
+    return dict(input_base_rows=base_rows,
                 added_rows=len(supplements), removed_duplicates=removed,
                 train_rows=base_rows + len(supplements) - sum(removed.values()),
                 added_by_task=dict(by_task), by_source={name: dict(counter) for name, counter in stats.items()},
@@ -284,7 +278,7 @@ def main():
     comparison_evaluation = COMPARISON / "evaluation.jsonl"
     output = OUTPUT
     raw_inputs = (*SOURCES, "sft_small.parquet", "sft_heldout.parquet", "eval_tasks.parquet", "cmrc2018_train.json")
-    paths = (base, BASE_SPECIALTY, comparison_evaluation, GENERAL, TOKENIZER, *EVAL_SUITES,
+    paths = (base, comparison_evaluation, GENERAL, TOKENIZER, *EVAL_SUITES,
              *(RAW / name for name in raw_inputs))
     output.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(output) + ".lock"):

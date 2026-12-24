@@ -221,7 +221,7 @@ def drcd_rows(path):
                 yield pair("阅读理解", "drcd", qa["id"], f"阅读材料：{excerpt}\n问题：{q}", a, q)
 
 
-def kbqa_rows(path):
+def kbqa_facts(path):
     """一条三元组对应一个人工问题。有冲突的实体属性、占位值和改写中漏掉实体的题跳过。"""
     records = []
     values = defaultdict(set)
@@ -248,7 +248,12 @@ def kbqa_rows(path):
         key = subject, relation
         if key not in facts and len(values[key]) == 1:
             facts.add(key)
-            yield pair("其他中文问答", "nlpcc_kbqa", ref, q, answer)
+            yield ref, subject, relation, q, answer
+
+
+def kbqa_rows(path):
+    for ref, _, _, q, answer in kbqa_facts(path):
+        yield pair("其他中文问答", "nlpcc_kbqa", ref, q, answer)
 
 
 def dictionary_rows(path):

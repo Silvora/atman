@@ -20,10 +20,33 @@ from ...pretraining.training import atomic_save, learning_rate, project_path, sh
 from ...training_config import DPO_CONFIG, load_config
 from ..data import collate_batch, load_sft_tokenizer, preference_identity
 from ..evaluate import encode_history
+from .verified import TARGETS
 from ..sft.training import _save_best_from_latest, _validate_settings, output_directory, training_output
 
 
-def load_pairs(path, tokenizer, ids, max_seq_len):
+def category_weights(categories):
+    """在全量样本上调整训练损失。少数类单对权重最多为平均值的三倍。"""
+    if not any(categories):
+        return np.ones(len(categories), dtype=np.float32)
+    counts = Counter(categories)
+    if counts.keys() - TARGETS.keys():
+        raise ValueError("偏好数据包含未知类别或缺少类别")
+    remaining, active, weights = len(categories), set(counts), {}
+    while active:
+        budget = sum(TARGETS[name] for name in active)
+        proposed = {name: remaining * TARGETS[name] / (budget * counts[name]) for name in active}
+        capped = {name for name, weight in proposed.items() if weight > 3}
+        if not capped:
+            weights.update(proposed)
+            break
+        for name in capped:
+            weights[name] = 3
+            remaining -= 3 * counts[name]
+        active -= capped
+    return np.asarray([weights[name] for name in categories], dtype=np.float32)
+
+
+def load_pairs(path, tokenizer, ids, max_seq_len, categories=None):
     """完整保留两条回复和共同提示。截断可能丢掉两条回复的分歧所在。"""
     pairs, prompts, counts = [], set(), Counter()
     seen = set()
@@ -61,6 +84,8 @@ def load_pairs(path, tokenizer, ids, max_seq_len):
             prefix = np.asarray(prefix, dtype="<u2")
             seen.add(key)
             prompts.add(hashlib.sha256(prefix.tobytes()).digest())
+            if categories is not None:
+                categories.append(row.get("category"))
             pairs.append((prefix, *(np.asarray(answer, dtype="<u2") for answer in answers)))
     if not pairs:
         raise ValueError(f"{path} 没有能完整放入 {max_seq_len} 上下文的有效偏好对，过滤统计 {dict(counts)}")
@@ -126,7 +151,7 @@ def evaluate(policy, reference, pairs, config, device, rank, world_size, mixed):
     return reduce_metrics(totals, world_size)
 
 
-def update(policy, reference, pairs, indices, optimizer, config, device, rank, world_size, mixed):
+def update(policy, reference, pairs, indices, optimizer, config, device, rank, world_size, mixed, weights):
     totals = torch.zeros(4, device=device)
     stride = world_size * config["batch_size"]
     optimizer.zero_grad(set_to_none=True)
@@ -139,7 +164,9 @@ def update(policy, reference, pairs, indices, optimizer, config, device, rank, w
         with nullcontext() if sync else policy.no_sync():
             losses, margins = dpo_terms(policy, reference, rows, config["beta"], device, mixed)
             weight = world_size / len(indices) if len(local) else 0
-            (losses.sum() * weight).backward()
+            # DDP 对各卡梯度取平均，按全局批量统一归一化。验证指标仍按原始样本计。
+            scales = torch.as_tensor(weights[local], device=device) if len(local) else 0
+            ((losses * scales).sum() * weight).backward()
         if len(local):
             totals += metrics(losses, margins)
     values = reduce_metrics(totals, world_size)
@@ -175,9 +202,23 @@ def train(config, device, rank, world_size, dry_run):
     if spec.vocab_size != tokenizer.get_vocab_size() or config.get("model_size", spec.size) != spec.size:
         raise ValueError("父权重与分词器或配置的模型规格不匹配")
 
+    manifest_path = data_dir / "manifest.json"
+    if manifest_path.exists():
+        audit = json.loads(manifest_path.read_bytes())
+        fingerprint = audit.get("inputs_sha256", {}).get("outputs/tokenizer/tokenizer.json",
+                                                          audit.get("tokenizer_sha256"))
+        if ((fingerprint and fingerprint != identity["tokenizer_sha256"])
+                or audit.get("files_sha256", identity["splits_sha256"]) != identity["splits_sha256"]):
+            raise ValueError("偏好数据或分词器指纹不符，请重新执行 bash scripts/dpo.sh prepare")
+        if audit.get("target_percent"):
+            for name, digest in audit["inputs_sha256"].items():
+                if name.endswith("/best.pt") and sha256_file(project_path(name)) != digest:
+                    raise ValueError("采集错答的 SFT 权重已变化，请重新采集并准备偏好数据")
+    categories = []
     datasets, prompt_hashes = {}, {}
     for split in ("train", "validation"):
-        pairs, digests, counts = load_pairs(data_dir / f"{split}.jsonl", tokenizer, ids, spec.max_seq_len)
+        pairs, digests, counts = load_pairs(data_dir / f"{split}.jsonl", tokenizer, ids, spec.max_seq_len,
+                                            categories if split == "train" else None)
         datasets[split], prompt_hashes[split] = pairs, digests
         if rank == 0:
             print(f"{split} 可用 {len(pairs):,} 对，超上下文 {counts['overlength']:,} 对，"
@@ -185,6 +226,9 @@ def train(config, device, rank, world_size, dry_run):
     if prompt_hashes["train"] & prompt_hashes["validation"]:
         raise ValueError("训练集与验证集存在相同的编码提示，请按提示划分数据")
     train_pairs, val_pairs = datasets["train"], datasets["validation"]
+    weights = category_weights(categories)
+    if any(categories):
+        identity["settings"]["category_weights"] = dict(zip(categories, weights.tolist()))
     per_epoch = math.ceil(len(train_pairs) / global_batch)
     total = per_epoch * config["epochs"]
     step, best_step, best_loss = 0, 0, math.inf
@@ -222,7 +266,7 @@ def train(config, device, rank, world_size, dry_run):
                 rate = learning_rate(step, total, schedule)
                 for group in optimizer.param_groups:
                     group["lr"] = rate
-                result = update(wrapped, reference, train_pairs, indices, optimizer, config, device, rank, world_size, mixed)
+                result = update(wrapped, reference, train_pairs, indices, optimizer, config, device, rank, world_size, mixed, weights)
                 step += 1
                 if rank == 0 and (step == 1 or step % config["log_interval"] == 0 or step in marks):
                     print(f"DPO step {step}/{total} ({step / total:.1%}) | 当前批 {result} | lr={rate:.3g}", flush=True)

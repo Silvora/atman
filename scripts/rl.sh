@@ -67,8 +67,6 @@ fi
 command+=(--config "$config" --device "$backend")
 if [[ "$action" == check ]]; then exec "${command[@]}" --model "$model" --dry-run; fi
 
-ATMAN_RUN_TIMESTAMP=$(python -m src.run_directory)
-export ATMAN_RUN_TIMESTAMP
 if [[ "$model" == both ]]; then
     if [[ "$action" == --worker ]]; then
         child_pid=
@@ -96,9 +94,5 @@ else
     if [[ "$action" == --worker ]]; then exec "${command[@]}"; fi
 fi
 
-mkdir -p outputs/logs
-log="$PWD/outputs/logs/rl_${model}_${ATMAN_RUN_TIMESTAMP}.log"
-set -o noclobber
-: >"$log"
-nohup "${command[@]}" </dev/null >>"$log" 2>&1 &
-printf '后台 PID：%s\n查看进度：tail -f %q\n' "$!" "$log"
+exec python -B -m src.background "outputs/logs/rl_${model}.log" \
+    "${command[@]}"

@@ -14,8 +14,8 @@
     "output_dir": "outputs/checkpoints/pretrain_s",
     "log_dir": "outputs/logs/pretrain_s",
     "device": "auto",
-    "sequence_length": 512,
-    "batch_size": 8,
+    "sequence_length": 1024,
+    "batch_size": 4,
     "gradient_accumulation": 2,
     "epochs": 2,
     "max_steps": null,
@@ -32,7 +32,7 @@
       100
     ],
     "eval_interval": 10000,
-    "eval_batches": 5,
+    "eval_batches": 64,
     "sample_tokens": 32,
     "sample_prompts": [
       "春天到了，",
@@ -57,8 +57,8 @@
     "output_dir": "outputs/checkpoints/pretrain_m",
     "log_dir": "outputs/logs/pretrain_m",
     "device": "auto",
-    "sequence_length": 512,
-    "batch_size": 8,
+    "sequence_length": 1024,
+    "batch_size": 4,
     "gradient_accumulation": 2,
     "epochs": 2,
     "max_steps": null,
@@ -75,7 +75,7 @@
       100
     ],
     "eval_interval": 10000,
-    "eval_batches": 5,
+    "eval_batches": 64,
     "sample_tokens": 32,
     "sample_prompts": [
       "春天到了，",

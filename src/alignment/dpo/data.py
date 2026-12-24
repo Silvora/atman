@@ -231,7 +231,6 @@ def main():
 # 公开偏好源下载与转换
 
 COIG_REVISION = "f18e147f99abafd7f56aa389a030b49e782a3456"
-HH_REVISION = "82fdd2b7f454e62715e0d7d940cafcad081a66fb"
 COIG_SHARDS = (
     (74879294, "b4b7bd984cd87cad333f6951dc516c4e961a2ead6059fc54197876852f7cfbf6"),
     (64433839, "039fbcaf7759b003120be6a12d821d1b3acf762024ad5c81eeea3dd29accdf99"),
@@ -260,13 +259,6 @@ def _files():
             f"https://modelscope.cn/datasets/m-a-p/COIG-P/resolve/3a47fecdf89bada76c9adf0e413af8564309be3f/data/{shard}",
             f"https://huggingface.co/datasets/m-a-p/COIG-P/resolve/{COIG_REVISION}/data/{shard}",
         ))
-    yield SourceFile("dpo_hh_helpful_base_cn_train.jsonl", 43616790,
-                     "363f568371fca6df1301ee39b6f3c951377205b996793ebfde0bd5f5e62cb1ed", (
-        "https://modelscope.cn/datasets/AI-ModelScope/hh_rlhf_cn/resolve/13a4cce01da30214a67b7c612e77e2b698880cce/helpful_base_cn_train.jsonl",
-        f"https://huggingface.co/datasets/dikw/hh_rlhf_cn/resolve/{HH_REVISION}/helpful_base_cn_train.jsonl",
-    ))
-
-
 SOURCES = tuple(_files())
 
 
@@ -307,7 +299,7 @@ def download_public(raw):
 
 def public_pairs(raw):
     """每个已发布的训练偏好对均保留其原始行号，通用过滤在合并器中执行。"""
-    *coig, hh = public_files(raw)
+    coig = public_files(raw)
     roles = {"human": "user", "gpt": "assistant", "assistant": "assistant", "system": "system"}
     for shard, path in enumerate(coig):
         row_number = 0
@@ -322,19 +314,13 @@ def public_pairs(raw):
                         raise ValueError(f"COIG-P 助手角色不符：{ref}")
                     yield "coig_p", ref, {"messages": history, "chosen": item["chosen"]["value"],
                                           "rejected": item["rejected"]["value"]}
-    with hh.open(encoding="utf-8") as stream:
-        for row_number, line in enumerate(stream, 1):
-            item = json.loads(line)
-            history = [{"role": roles.get(m["role"], m["role"]), "content": m["text"]}
-                       for m in item["context"]]
-            if item["chosen"]["role"] != "assistant" or item["rejected"]["role"] != "assistant":
-                raise ValueError(f"HH-RLHF 中文训练数据助手角色不符：{row_number}")
-            first_user = next((m for m in history if m["role"] == "user"), None)
-            yield "hh_rlhf_cn_helpful", str(row_number), {
-                "group": prompt_hash([first_user]) if first_user else None,
-                "messages": history, "chosen": item["chosen"]["text"], "rejected": item["rejected"]["text"],
-            }
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if sys.argv[1:] == ["--download"]:
+        minimind_source()
+        download_public(RAW.parent)
+        print("MiniMind 和 COIG-P 全部分片已通过 SHA-256 校验")
+    else:
+        main()

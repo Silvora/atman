@@ -4,26 +4,32 @@ from collections import Counter, defaultdict
 from contextlib import ExitStack
 import json
 import re
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from filelock import FileLock
 
 from ...pretraining.data import sha256_file
-from ..data import ROOT, load_sft_tokenizer, preference_identity
+from ..data import ROOT, _conversation, dialogue_digest, is_validation, load_sft_tokenizer, preference_identity
 from ..sft.multitask import excluded_prompts, natural_candidate, normalized, user_keys
-from ..sources.structured import pick
-from .pairs import (FCGEC, RISAWOZ, TABLEQA, edit_pairs, revision_candidates, state_pairs,
+from ..sources.structured import pick, record_bucket
+from .pairs import (FCGEC, RISAWOZ, TABLEQA, SOURCES, edit_pairs, revision_candidates, state_pairs,
                     table_candidates, table_pairs as annotated_table_pairs)
-from ..prepare import OUTPUT as ALIGNMENT, RAW, json_rows, record_pairs, table_pairs
+from ..prepare import OUTPUT as ALIGNMENT, RAW, general_rows, json_rows, record_pairs, table_pairs
+from ...training_config import DPO_CONFIG, load_config
+from ...pretraining.supplement import canonical, DIGITS
+from ..sources.math import protected_questions
+from .data import public_pairs, minimind_source, download_public
+from .verified import TARGETS, category, numeric_preference, split_for, verified_rows
 from .data import INTEGER_EQUATION, OPERATIONS, SPLITS, normal, prompt_hash, unpack
 
 
 OUTPUT = ALIGNMENT.with_name("dpo_shared")
-SOURCES = (ALIGNMENT, ALIGNMENT.with_name("dpo_expanded"))
-RECORD_FILES = (TABLEQA, RISAWOZ, FCGEC, "public_notice_records.jsonl", "cn_rail_lines.json")
-FORMAT_VERSION = 5
+RECORD_FILES = (TABLEQA, RISAWOZ, FCGEC, "cn_rail_lines.json", "math23k_train.json", "bq_corpus.zip",
+                "cmrc2018_train.json", "drcd_train.json", "minimind_agent_rl_math.jsonl", "nlpcc_kbqa.train", "ape210k_valid.jsonl",
+                "logiqa_train.txt", "logiqa_eval.txt", "logiqa_test.txt", "public_notice_records.jsonl")
+FORMAT_VERSION = 6
 TOKENIZER = ROOT / "outputs/tokenizer/tokenizer.json"
 PUBLIC = {"coig_p", "minimind"}
 IDENTIFIERS = {"wrong_identifier", "previous_identifier"}
@@ -36,38 +42,39 @@ INCOMPLETE = re.compile(
 )
 
 
-def record_key(row, source):
-    return (source, row["source_ref"], row["task"], row["negative_type"],
-            tuple((m["role"], m["content"]) for m in row["messages"]), row["chosen"], row["rejected"])
+def error_sources():
+    """实际错答按规格校验，未采集错答也可从公开标注独立构建。"""
+    for size in ("s", "m"):
+        path = RAW / f"dpo_{size}_verified_errors.jsonl"
+        if path.exists():
+            parent = ROOT / load_config(ROOT / DPO_CONFIG, size)["parent_checkpoint"]
+            if not parent.is_file():
+                raise ValueError(f"无法核验 {path}，缺少对应 SFT 权重 {parent}")
+            yield size, path, parent
 
 
-def verified_record_keys():
-    """从原表、公告、铁路记录和对话槽位标注重算偏好对。"""
-    keys = {record_key(row, row["source"]) for batch in (table_pairs(), record_pairs()) for row in batch}
-    keys.update(record_key(row, f"annotated_{row['source']}")
-                for batch in (annotated_table_pairs(RAW), state_pairs(RAW), edit_pairs(RAW)) for row in batch)
-    return keys
-
-
-def verified_error_keys():
-    # 只使用能够从原始标注重建正确答案、且有来源记录的历史真实错答。
+def verified_errors():
+    sources = list(error_sources())
+    if not sources:
+        return
     answers = set()
-    for batch in (table_candidates(RAW, 2500, both_directions=True), revision_candidates(RAW, 2500)):
-        for case in batch:
-            expected = case["expected"]
-            if isinstance(expected, dict):
-                expected = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
-            answers.add((case["source_ref"], case["group"], prompt_hash(case["messages"]), expected))
-    keys = set()
-    for name in ("dpo_m_verified_errors.jsonl", "dpo_m_multiturn_errors.jsonl"):
-        path = RAW / name
-        if not path.exists():
-            continue
+    for case in chain(table_candidates(RAW, None, both_directions=True), revision_candidates(RAW, None)):
+        expected = case["expected"]
+        if isinstance(expected, dict):
+            expected = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+        answers.add((case["source_ref"], case["group"], prompt_hash(case["messages"]), expected, case["task"]))
+    for size, path, parent in sources:
+        fingerprint = sha256_file(parent)
         for row in json_rows(path):
-            ref = (row["source_ref"], row["group"], prompt_hash(row["messages"]), row["chosen"])
-            if ref in answers and row["stop_reason"] in ("<|end|>", "<|eos|>"):
-                keys.add((*ref, row["rejected"], row["checkpoint_sha256"]))
-    return keys
+            if row["checkpoint_sha256"] != fingerprint or row.get("model_size") != size:
+                raise ValueError(f"旧错答与当前权重不符，请重跑 bash scripts/dpo.sh collect {size}")
+            if row["source"] not in SOURCES or row.get("source_sha256") != SOURCES[row["source"]]:
+                raise ValueError(f"错答的原始数据指纹不匹配，请重跑 bash scripts/dpo.sh collect {size}")
+            key = (row["source_ref"], row["group"], prompt_hash(row["messages"]), row["chosen"], row["task"])
+            if row["group"].startswith("tableqa:") and not 6 <= record_bucket(row["group"]) < 30:
+                continue
+            if key in answers and row["stop_reason"] in ("<|end|>", "<|eos|>"):
+                yield dict(row, source=f"{size}_verified_errors", negative_type="recorded_error")
 
 
 def topic_overlap(history, answer):
@@ -84,7 +91,11 @@ def public_task(row):
     if row["source"] not in PUBLIC or not row.get("source_ref") or len(a) > 320:
         return None
     domain = row["source_ref"].rsplit(":", 1)[-1] if row["source"] == "coig_p" else None
-    if domain in {"math", "code", "role"}:
+    if numeric_preference(row):
+        return "数学计算"
+    if domain == "math":
+        return None
+    if domain in {"code", "role", "novel"}:
         return None
     if INCOMPLETE.search(a) or re.search(r"多项式|概率密度|自指命题|猜想|定理|悖论|微积分|代数式|全球排名",
                                          row["messages"][-1]["content"]):
@@ -155,11 +166,33 @@ def evaluation_keys(paths):
     return blocked, groups
 
 
-def rows(sources):
-    for split in ("validation", "train"):
-        for source in sources:
-            for row in json_rows(source / f"{split}.jsonl"):
-                yield split, row
+def public_records(raw):
+    for i, row in enumerate(json_rows(raw / "minimind_dpo.jsonl"), 1):
+        yield dict(row, source="minimind", source_ref=str(i))
+    for source, ref, row in public_pairs(raw):
+        yield dict(row, source=source, source_ref=ref)
+
+
+def record_rows(raw):
+    # 直接重建偏好对。表格和公告仍与 SFT 按原记录分组。
+    for row in chain(table_pairs(), record_pairs()):
+        if 4 <= record_bucket(row["group"]) < 30:
+            yield row
+    for row in chain(annotated_table_pairs(raw), state_pairs(raw), edit_pairs(raw)):
+        if row["source"] == TABLEQA and not 4 <= record_bucket(row["group"]) < 30:
+            continue
+        if row["source"] == FCGEC:
+            if not explicit_replacement(row):
+                continue
+            row["task"] = "多轮改稿"
+        yield dict(row, source="annotated_" + row["source"])
+
+
+def all_records(raw):
+    yield from verified_errors()
+    yield from verified_rows(raw)
+    yield from record_rows(raw)
+    yield from public_records(raw)
 
 
 def validation_histories(candidates):
@@ -190,22 +223,19 @@ def validation_histories(candidates):
     return heldout
 
 
-def screened_rows(sources, blocked, groups, discarded):
-    verified = verified_record_keys()
-    errors = verified_error_keys()
-    for split, row in rows(sources):
+def screened_rows(records, blocked, groups, discarded, guard, templates):
+    for row in records:
         source = row["source"]
         reasons = discarded[source]
-        # 人工抽查发现此译本频繁出现语义错位，无法从译文可靠恢复原始偏好。
-        if source == "hh_rlhf_cn_helpful":
-            reasons["unreliable_translation"] += 1
-            continue
         try:
             row.update(unpack(row))
         except ValueError as error:
             reasons[str(error)] += 1
             continue
-        if row.get("group") in groups or blocked.intersection(user_keys(row["messages"])):
+        original = row.pop("original_prompts", ())
+        prompts = [m["content"] for m in row["messages"] if m["role"] == "user"] + list(original)
+        if (row.get("group") in groups or any(normalized(t) in blocked or guard.hits(canonical(t))
+                                             for t in prompts)):
             reasons["heldout"] += 1
             continue
         if any(SPECIAL.search(text) for text in [row["chosen"], row["rejected"],
@@ -218,26 +248,25 @@ def screened_rows(sources, blocked, groups, discarded):
                 reasons["public_quality"] += 1
                 continue
             row.update(task=task, negative_type="upstream_preference")
-        elif source == "m_verified_errors":
-            key = (row["source_ref"], row.get("group"), prompt_hash(row["messages"]),
-                   row["chosen"], row["rejected"], row.get("checkpoint_sha256"))
-            if key not in errors:
-                reasons["unverified_error"] += 1
+        if row["task"] == "数学计算":
+            key = canonical(original[0] if original else prompts[-1])
+            if DIGITS.sub("@", key) in templates:
+                reasons["heldout_template"] += 1
                 continue
-            row["negative_type"] = "recorded_error"
-        elif not row.get("negative_type") or not row.get("task") or record_key(row, source) not in verified:
-            reasons["unverified_record"] += 1
+        grouped = row.get("group", "").startswith(("tableqa:", "event-venue:", "rail:"))
+        if grouped and not 4 <= record_bucket(row["group"]) < 30:
+            reasons["heldout_group"] += 1
             continue
-        if source == f"annotated_{FCGEC}":
-            # 只使用用户明确指定修改内容的样本，避免大量相同的泛化追问。
-            if not explicit_replacement(row):
-                reasons["not_explicit_replacement"] += 1
-                continue
-            row["task"] = "多轮改稿"
+        row["category"] = category(row)
+        # 同一个原始问题的多个负例始终在同一个分区。
+        # 同一训练来源也用于预训练或 SFT 时，其派生题不充当独立验证题。
+        split = split_for(row) if source in PUBLIC else "train"
+        if grouped:
+            split = "validation" if record_bucket(row["group"]) < 6 else "train"
         yield split, row
 
 
-def encoded_candidates(records, tokenizer, discarded):
+def encoded_candidates(records, tokenizer, discarded, limit):
     # 共同前缀、两条回答都须完整，开放题还要避免仅凭回答长度区分偏好。
     while batch := list(islice(records, 512)):
         texts = dict.fromkeys(text for _, row in batch for text in (
@@ -251,7 +280,7 @@ def encoded_candidates(records, tokenizer, discarded):
             a, b = tokens[row["chosen"]], tokens[row["rejected"]]
             if not a or not b or a == b:
                 reasons["identical_or_empty"] += 1
-            elif prefix + max(len(a), len(b)) > 512:
+            elif prefix + max(len(a), len(b)) > limit:
                 reasons["over_context"] += 1
             elif row["source"] in PUBLIC and (len(a) > 128 or abs(len(a) - len(b)) > 48):
                 reasons["answer_length"] += 1
@@ -293,20 +322,34 @@ def select_pairs(candidates, discarded):
             if old:
                 discarded[old[1]["source"]]["alternative"] += 1
             representatives[key] = (rank, row)
-    return [row for _, row in representatives.values()]
+    unique = {}
+    for _, row in representatives.values():
+        key = prompt_hash(row["messages"])
+        if key in unique:
+            discarded[row["source"]]["alternative"] += 1
+        else:
+            unique[key] = row
+    return list(unique.values())
 
 
-def publish(sources, staged, evaluation):
+def publish(staged, evaluation, limit):
     blocked, groups = evaluation_keys(evaluation)
     tokenizer, _ = load_sft_tokenizer(TOKENIZER)
     discarded = defaultdict(Counter)
-    records = screened_rows(sources, blocked, groups, discarded)
-    candidates = list(encoded_candidates(records, tokenizer, discarded))
+    for row in general_rows(blocked.copy()):
+        turns, error = _conversation(row["messages"])
+        if not error and is_validation(dialogue_digest(turns)):
+            blocked.update(user_keys(row["messages"]))
+    guard, templates = protected_questions(ROOT)
+    records = screened_rows(all_records(RAW), blocked, groups, discarded, guard, templates)
+    candidates = list(encoded_candidates(records, tokenizer, discarded, limit))
     heldout = validation_histories(candidates)
     selected = select_pairs(candidates, discarded)
     counts = Counter()
     by_source = defaultdict(Counter)
     by_task = defaultdict(Counter)
+    by_category = defaultdict(Counter)
+    by_reason = defaultdict(Counter)
     with ExitStack() as stack:
         writers = {split: stack.enter_context((staged / f"{split}.jsonl").open("w", encoding="utf-8"))
                    for split in SPLITS}
@@ -316,40 +359,57 @@ def publish(sources, staged, evaluation):
             counts[split] += 1
             by_source[row["source"]][split] += 1
             by_task[row["task"]][split] += 1
+            by_category[row["category"]][split] += 1
+            by_reason[row["negative_type"]][split] += 1
     for split in SPLITS:
         if not counts[split] or not any(by_source[name][split] for name in PUBLIC):
             raise ValueError(f"共享 DPO {split} 缺少通用偏好对")
+    missing = [name for name in TARGETS if not by_category[name]["train"]]
+    if missing:
+        raise ValueError(f"共享偏好集缺少训练类别 {missing}")
     return {"counts": counts, "source_counts": by_source, "task_counts": by_task,
+            "category_counts": by_category, "target_percent": TARGETS, "negative_types": by_reason,
             "excluded_by_reason": discarded,
             "files_sha256": {split: sha256_file(staged / f"{split}.jsonl") for split in SPLITS}}
 
 
 def main():
-    if not ALIGNMENT.is_dir():
-        from ..prepare import main as prepare_alignment
-        prepare_alignment()
-    if not SOURCES[1].is_dir():
-        from .expanded import main as prepare_expanded
-        prepare_expanded()
-    files = [source / f"{split}.jsonl" for source in SOURCES for split in SPLITS]
+    if not TOKENIZER.is_file():
+        raise FileNotFoundError("请先完成分词与编码")
+    missing = [name for name in RECORD_FILES if not (RAW / name).is_file()]
+    if missing:
+        raise FileNotFoundError(f"请运行下载脚本准备预训练和 --sft 文件，缺少 {missing}")
+    files = [minimind_source(), *download_public(RAW)]
+    for name, expected in SOURCES.items():
+        if sha256_file(RAW / name) != expected:
+            raise ValueError(f"偏好原始数据校验失败：{name}")
     evaluation = sorted((ROOT / "data/eval").glob("*.jsonl"))
-    for path in (ALIGNMENT / "heldout.jsonl", ALIGNMENT.parent / "specialty_m_comparison/evaluation.jsonl"):
+    for path in (ALIGNMENT / "heldout.jsonl", ALIGNMENT.parent / "sft_dialogues/evaluation.jsonl"):
         if path.is_file():
             evaluation.append(path)
     files.extend([*evaluation, TOKENIZER, RAW / "sft_heldout.parquet", RAW / "eval_tasks.parquet",
-                  RAW / "sft_small.parquet"])
-    files.extend(path for path in (RAW / "dpo_m_verified_errors.jsonl", RAW / "dpo_m_multiturn_errors.jsonl")
-                 if path.is_file())
+                  RAW / "sft_small.parquet", Path(__file__), Path(__file__).with_name("verified.py"),
+                  Path(__file__).with_name("pairs.py"), Path(__file__).parents[1] / "prepare.py",
+                  Path(__file__).with_name("data.py"), Path(__file__).parents[1] / "sources/math.py",
+                  Path(__file__).parents[1] / "sources/dialogue.py",
+                  Path(__file__).parents[1] / "sources/structured.py",
+                  Path(__file__).parents[1] / "sft/multitask.py",
+                  Path(__file__).parents[1] / "sft/prepare_data.py"])
+    for _, path, parent in error_sources():
+        files.extend([path, parent])
+    pretrain = json.loads((ROOT / "configs/pretrain.json").read_bytes())
+    limit = min(pretrain[size]["sequence_length"] for size in ("s", "m"))
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(OUTPUT) + ".lock"):
-        settings = {"format_version": FORMAT_VERSION,
-                    "inputs_sha256": {str(path.relative_to(ROOT)): sha256_file(path) for path in files},
+        settings = {"format_version": FORMAT_VERSION, "max_seq_len": limit,
+                    "inputs_sha256": {str(p.relative_to(ROOT)): sha256_file(p) for p in files},
                     "record_files_sha256": {name: sha256_file(RAW / name) for name in RECORD_FILES}}
         manifest_path = OUTPUT / "manifest.json"
         manifest = json.loads(manifest_path.read_bytes()) if manifest_path.is_file() else {}
-        if any(manifest.get(key) != value for key, value in settings.items()):
+        if any(manifest.get(k) != v for k, v in settings.items()):
             with TemporaryDirectory(prefix=".dpo-shared-", dir=OUTPUT.parent) as temporary:
                 staged = Path(temporary)
-                manifest = {**settings, **publish(SOURCES, staged, evaluation)}
+                manifest = {**settings, **publish(staged, evaluation, limit)}
                 (staged / "manifest.json").write_text(
                     json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 OUTPUT.mkdir(exist_ok=True)
@@ -358,7 +418,7 @@ def main():
         for split, digest in manifest["files_sha256"].items():
             if sha256_file(OUTPUT / f"{split}.jsonl") != digest:
                 raise ValueError(f"共享 DPO 数据校验失败：{split}")
-    print(json.dumps(manifest["counts"], ensure_ascii=False, indent=2))
+    print(json.dumps({k: manifest[k] for k in ("counts", "category_counts")}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -12,18 +12,37 @@ Run these steps for a new model. Set `MODEL=m` for M or `MODEL=s` for S. Each st
 | Reinforcement learning | SFT or DPO `best.pt`, as configured | Sample answers online and reward verifiable answers that stop |
 | Optional domain fine-tuning | Aligned weights | Adapt to a defined use case, for example with LoRA. Trainer pending |
 
+Download the pinned sources once. Run SFT after the corresponding pretraining job finishes.
+
 ```bash
 MODEL=m
+bash scripts/download_data.sh --sft
+bash scripts/download_data.sh --dpo
 bash scripts/sft.sh "$MODEL" 0,1
+```
+
+Wait for SFT to finish. The optional command collects naturally terminated wrong answers from this model. The default build works with public sources alone.
+
+```bash
+# bash scripts/dpo.sh collect "$MODEL" cuda
 bash scripts/dpo.sh prepare
+bash scripts/dpo.sh check "$MODEL" 0,1
 bash scripts/dpo.sh "$MODEL" 0,1
 ```
+
+The two sizes share one preference dataset. MiniMind and COIG-P provide ranked answers. Other pairs use training annotations and deterministic distractors such as a different option, another entity’s attribute, an incorrect operand or a repeated answer. These derived pairs are labeled separately from model errors and upstream rankings.
+
+The ten target loss shares are multi-turn context 20%, arithmetic and factual QA 15% each, logic, instruction following and reading 10% each, concise completion 8%, clarification and structured output 5% each, and everyday conversation 2%. After filtering and deduplication, the trainer weights examples without duplicating them. The weight cap is three times the mean, so actual shares may differ. See `data/processed/dpo_shared/manifest.json` for source counts, exclusions and file hashes. The validation split covers reserved records and upstream preferences. Use independent task tests for capability comparisons.
+
+The DPO validation loss selects a checkpoint. The split is concentrated in structured tasks and may omit entire categories, including arithmetic and logic. For a capability comparison, evaluate the SFT and DPO checkpoints on the same independent questions. Some DPO training questions reuse SFT or pretraining material. Results on these questions cannot establish generalization. A distractor from another reading question is a candidate negative and may still be plausible.
 
 SFT trains on general and multitask batches with one optimizer. Each stage has its own config file, and its script selects the `s` or `m` settings. SFT uses `epochs` to count passes through the multitask examples while interleaving general batches. DPO counts epochs through the preference data. [SFT config](../configs/sft.json) · [DPO config](../configs/dpo.json) · [SFT data sources](sft_sources.en.md)
 
 The DPO policy and frozen reference both start from the SFT weights. Wait for each background stage to finish before starting the next. Pass one GPU ID to use one card.
 
-When retraining M, the script loads `outputs/checkpoints/pretrain_m/best.pt` and publishes `outputs/checkpoints/sft_m/best.pt` at completion. S and M use `dpo_shared` for DPO.
+Console logs use fixed names under `outputs/logs/`, such as `sft_m.log`, `dpo_s.log` and `rl_both.log`. The `both` profile shares one console log and keeps separate checkpoints for each model. Reruns overwrite logs and checkpoints with the same names.
+
+For M, SFT loads `outputs/checkpoints/pretrain_m/best.pt` and updates `outputs/checkpoints/sft_m/best.pt` during validation. S and M use `dpo_shared` for DPO.
 
 Set each stage's dataset, objective and budget before training. Evaluate the finished checkpoint on held-out prompts before handing it to the next stage. Domain fine-tuning serves a defined customization task.
 
@@ -97,26 +116,13 @@ The table below shows the two M SFT baselines. A reply stops when it emits an en
 
 ## Public post-training data
 
-Both sizes use the expanded multitask data in `data/processed/sft_specialty/train.parquet`. The audited build adds 20,780 examples. MiniMind contributes 15,811 arithmetic problems with recomputed answers. TinyBrain contributes 4,958 poetry completion questions and 11 short extractive questions cross-checked against the CMRC2018 training split. Reading questions are deduplicated using the original question. Holdout checks also compare passages and poem titles. The review found off-topic answers in SFT Medium, and the build excludes those open-ended conversations. Each addition records its source and row number and fits within 512 tokens. The adjacent `manifest.json` records the counts and file hashes. [MiniMind data](https://huggingface.co/datasets/jingyaogong/minimind_dataset/tree/312afb4f76391145c6902f765bb51691c09a12f5) · [TinyBrain data](https://www.modelscope.cn/datasets/caiwangzsnm/tinybrain-dataset) · [CMRC2018](https://github.com/ymcui/cmrc2018)
+Both sizes use the expanded multitask data in `data/processed/sft_specialty/train.parquet`. An earlier build added 20,780 examples. MiniMind contributes 15,811 arithmetic problems with recomputed answers. TinyBrain contributes 4,958 poetry completion questions and 11 short extractive questions cross-checked against the CMRC2018 training split. Reading questions are deduplicated using the original question. Holdout checks also compare passages and poem titles. The review found off-topic answers in SFT Medium, and the build excludes those open-ended conversations. Each addition records its source and row number and fits within 512 tokens. The adjacent `manifest.json` records the counts and file hashes. [MiniMind data](https://huggingface.co/datasets/jingyaogong/minimind_dataset/tree/312afb4f76391145c6902f765bb51691c09a12f5) · [TinyBrain data](https://www.modelscope.cn/datasets/caiwangzsnm/tinybrain-dataset) · [CMRC2018](https://github.com/ymcui/cmrc2018)
 
-```bash
-bash scripts/download_data.sh --sft-posttrain
-bash scripts/sft.sh prepare "$MODEL"
-
-```
-
-## M specialty-data comparison record
-
-The earlier comparison used the same general SFT checkpoint, batch sizes, learning rate, seed, and 161,988 updates. The comparison dataset replaces examples one for one within each task. The replacement counts and source hashes are in `data/processed/specialty_m_comparison/manifest.json`.
+## Multi-turn training and evaluation
 
 The training additions come from an official school directory and annotated retail service dialogues. The school directory supplies real field values for constructed form edits. Whole parking and library data sources are reserved for evaluation. Each dialogue uses a distinct source entity and carries forward the model's own replies. [School directory](https://data.gov.hk/sc-data/dataset/hk-edb-schinfo-school-location-and-information/resource/ac24fc01-d0ed-4cf5-b100-b85cb4aced8f) · [Retail dialogues](https://aclanthology.org/2024.sigdial-1.25/) · [Parking data](https://data.gov.hk/en-data/dataset/hk-td-tis_5-real-time-parking-vacancy-data/resource/c3164192-ff93-4538-9643-e9b7cd4abef6) · [Library data](https://www.hkpl.gov.hk/en/common/others/gov-data/data-dictionaries/Data_Dictionary_for_AOC_EN_v1.0.pdf)
 
-```bash
-bash scripts/download_data.sh --sft-comparison
-python -m src.alignment.sft.comparison
-```
-
-The comparison used `data/processed/specialty_m_comparison/evaluation.jsonl`. The main metric counted dialogues where every turn matched the reference and stopped.
+The build adds eligible records to the shared SFT corpus. Independent evaluation dialogues are stored in `data/processed/sft_dialogues/evaluation.jsonl`.
 
 ## Browser chat
 

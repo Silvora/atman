@@ -21,11 +21,5 @@ fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [[ -f "$config" ]] || { printf '找不到配置文件：%s\n' "$config" >&2; exit 1; }
-mkdir -p outputs/logs
-ATMAN_RUN_TIMESTAMP=$(python -m src.run_directory)
-export ATMAN_RUN_TIMESTAMP
-log="$PWD/outputs/logs/tokenizer_${ATMAN_RUN_TIMESTAMP}.log"
-set -o noclobber
-: >"$log"
-nohup python -u -m src.pretraining.train_tokenizer --config "$config" </dev/null >>"$log" 2>&1 &
-printf '后台 PID：%s\n查看进度：tail -f %q\n' "$!" "$log"
+exec python -B -m src.background "outputs/logs/tokenizer.log" \
+    python -u -m src.pretraining.train_tokenizer --config "$config"

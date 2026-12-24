@@ -60,6 +60,15 @@ def excluded_prompts(root, *, include_22_task_suite=True):
                     if int.from_bytes(digest[:8], "big") >= 2**64 * 2 // 100:
                         continue
                 keys.update(user_keys(messages))
+    # 原始题在套入材料或答案格式之前也要排除。
+    from ...pretraining.supplement import logiqa
+    raw = root / "data/raw"
+    if (raw / "ape210k_valid.jsonl").exists():
+        with (raw / "ape210k_valid.jsonl").open(encoding="utf-8") as stream:
+            keys.update(normalized(json.loads(line)["original_text"]) for line in stream)
+    for name in ("logiqa_eval.txt", "logiqa_test.txt"):
+        if (raw / name).exists():
+            keys.update(normalized(ctx) for ctx, *_ in logiqa(raw / name))
     suites = ["multitask_zh.jsonl"]
     if include_22_task_suite:
         suites.append("multitask_22_zh.jsonl")

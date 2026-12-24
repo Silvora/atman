@@ -27,6 +27,11 @@ def pick(key):
     return int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:8], "big")
 
 
+def record_bucket(group):
+    """同一公开记录的变体始终使用同一个桶，保持原划分不变。"""
+    return pick("alignment-m/" + group) % 100
+
+
 def row(task, source, ref, prompt, answer, *, history=(), original=None):
     return {"task": task, "source": source, "source_ref": ref,
             "original_prompt": original or prompt,
@@ -76,6 +81,8 @@ def rail_codes(path):
             if (name, tm) in seen or not (re.fullmatch("[A-Z]{3}", telegram) and re.fullmatch("[0-9]{5}", tm)):
                 continue
             seen.add((name, tm))
+            if record_bucket("rail:" + tm) < 30:
+                continue
             selector = pick(name + tm)
             field, answer = [("电报码", telegram), ("TMIS码", tm)][selector % 2]
             prompt = (f"{line}车站登记：站名{name}，所属省区{province}，拼音码{pinyin}，"
@@ -166,6 +173,8 @@ def table_tasks(tables_path, questions_path):
         for line in stream:
             table = json.loads(line)
             header, values, ident = table["header"], table["rows"], table["id"]
+            if record_bucket("tableqa:" + ident) < 30:
+                continue
             for qid, question, col, (where, _, value) in questions.get(ident, []):
                 if col == where or not clean(value) or not HAN.search(str(value)):
                     continue

@@ -1,7 +1,6 @@
-"""合并 M 的三阶段训练数据，保留公开资料出处和按原记录划分的留出题。"""
+"""从公开训练分区生成 S、M 共用语料，保留公开资料出处和按原记录划分的留出题。"""
 
 from collections import Counter
-from contextlib import ExitStack
 from itertools import combinations, pairwise
 import json
 from pathlib import Path
@@ -13,24 +12,23 @@ from filelock import FileLock
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .sources.structured import pick
-from .data import ROOT, load_sft_tokenizer, preference_identity
+from .sources.structured import pick, record_bucket
+from .data import ROOT, load_sft_tokenizer
 from .dpo.pairs import TABLEQA, json_text, table_value
-from .sft.multitask import normalized, user_keys
+from .sft.multitask import normalized, user_keys, excluded_prompts
+from .dpo.verified import logic_rows
+from ..pretraining.supplement import GUARDS, Guard, heldout, canonical
 from .evaluate import encode_history
 from .dpo.data import prompt_hash
-from .sources.math import rows as math_rows
+from .sources.math import training_rows as math_rows
 from ..pretraining.data import sha256_file
 
 
 RAW = ROOT / "data/raw"
 PROCESSED = ROOT / "data/processed"
 OUTPUT = PROCESSED / "alignment"
-LEGACY_OUTPUT = PROCESSED / "alignment_m"
 BASE_SFT = RAW / "sft_small.parquet"
 BASE_SPECIALTY = RAW / "sft_multitask_full_zh.parquet"
-BASE_DPO = PROCESSED / "dpo_short_multiturn"
-CORRECTIONS = PROCESSED / "sft_correction_m/train.parquet"
 TOKENIZER = ROOT / "outputs/tokenizer/tokenizer.json"
 SUITES = sorted((ROOT / "data/eval").glob("*.jsonl"))
 
@@ -46,14 +44,14 @@ def message(role, content):
 
 def general_rows(blocked):
     seen = set()
-    for row in math_rows(RAW / "math23k_train.json"):
+    for row in math_rows(ROOT):
         key = normalized(row["original_prompt"])
         if key in blocked or key in seen:
             continue
         seen.add(key)
         yield {"messages": row["messages"], "source": row["source"]}
 
-    # 从银行问句的原始意图标签取样，每个无序问句对只出现一次。
+    # 使用银行问句的原始意图标签，每个无序问句对只出现一次。
     size = "bq_corpus"
     with ZipFile(RAW / f"{size}.zip") as archive, archive.open(f"{size}/train.tsv") as stream:
         for line in stream:
@@ -64,7 +62,7 @@ def general_rows(blocked):
             keys = tuple(sorted(map(normalized, (first, second))))
             if (label not in ("0", "1") or not all(keys) or keys[0] == keys[1]
                     or any(len(s) > 80 for s in (first, second))
-                    or blocked.intersection(keys) or keys in seen or pick("|".join(keys)) % 4 != 0):
+                    or blocked.intersection(keys) or keys in seen):
                 continue
             seen.add(keys)
             style = pick("bq/" + first) % 2
@@ -167,7 +165,7 @@ def table_pairs():
 def record_pairs():
     path = RAW / "public_notice_records.jsonl"
     previous = {}
-    for row in json_rows(path):
+    for row in (json_rows(path) if path.exists() else ()):
         if row["source"] != "lcsd_event_notice" or not row.get("titlec"):
             continue
         title = row["titlec"]
@@ -206,12 +204,6 @@ def record_pairs():
                                         (("电报码", telegram), ("TMIS码", tmis)))
 
 
-def read_parquet(path):
-    with pq.ParquetFile(path) as parquet:
-        for batch in parquet.iter_batches(batch_size=4096):
-            yield from batch.to_pylist()
-
-
 def append_parquet(base, added, destination):
     """批量复制基础语料，保留源 Parquet 的字段类型及普通路径。"""
     with pq.ParquetFile(base) as original:
@@ -236,50 +228,33 @@ def fits(row, tokenizer, ids):
 
 def prepare(staged):
     blocked = {key for path in SUITES for row in json_rows(path) for key in user_keys(row["messages"])}
-    evaluation = list(read_parquet(RAW / "sft_heldout.parquet"))
-    blocked.update(key for row in evaluation for key in user_keys(row["messages"]))
+    blocked.update(excluded_prompts(ROOT))
     general = list(general_rows(blocked))
     append_parquet(BASE_SFT, general, staged / "general.parquet")
 
-    val_groups = {r.get("group") for base in (BASE_DPO, PROCESSED / "dpo_short_field_updates")
-                  for r in json_rows(base / "validation.jsonl")}
-    old_histories = {prompt_hash(r["messages"]) for split in ("train", "validation")
-                     for r in json_rows(BASE_DPO / f"{split}.jsonl")}
+    # 不依赖上次训练的纠错文件。相同表格或场地的所有变体只分配到一个集合。
     specialty = []
-    for row in read_parquet(CORRECTIONS):
-        if row["selection"] != "specialty_replay" and not blocked.intersection(user_keys(row["messages"])):
-            specialty.append({k: row[k] for k in ("messages", "task", "source", "source_ref")})
-    correction_count = len(specialty)
     tokenizer, ids = load_sft_tokenizer(TOKENIZER)
-    seen = set(old_histories) | {prompt_hash(r["messages"][:-1]) for r in specialty}
+    seen = set()
     counts = Counter()
     evaluation_groups = set()
-    base_train_groups = set()
-    # 数据来源组决定用途，同一原记录的近似问法不会跨入三个新增子集。
-    with ExitStack() as stack:
-        files = {split: stack.enter_context((staged / f"{split}.jsonl").open("w", encoding="utf-8"))
-                 for split in ("train", "validation", "heldout")}
-        seen_preferences = set()
-        for split in ("validation", "train"):
-            for row in json_rows(BASE_DPO / f"{split}.jsonl"):
-                key = preference_identity(row["messages"], row["chosen"], row["rejected"])
-                if key[1] == key[2] or key in seen_preferences:
-                    counts[f"dpo_removed_{split}"] += 1
-                    continue
-                seen_preferences.add(key)
-                files[split].write(json_text(row) + "\n")
-                counts[f"dpo_base_{split}"] += 1
-                if split == "train" and row.get("group"):
-                    base_train_groups.add(row["group"])
+    guard = Guard(heldout(ROOT))
+    for row in logic_rows(RAW):
+        if (pick(row["group"]) % 5 < 2 and not guard.hits(canonical(row["messages"][0]["content"]))
+                and not blocked.intersection(user_keys(row["messages"])) and fits(row, tokenizer, ids)):
+            specialty.append(reformat(row))
+            counts["logic_added"] += 1
+    # DPO 按需读取原始记录，此处只写 SFT 和独立评测所需的文件。
+    with (staged / "heldout.jsonl").open("w", encoding="utf-8") as evaluation:
         for rows in (table_pairs(), record_pairs()):
             for row in rows:
                 group = row["group"]
                 key = prompt_hash(row["messages"])
-                if (group in val_groups or key in seen or blocked.intersection(user_keys(row["messages"]))
+                if (key in seen or blocked.intersection(user_keys(row["messages"]))
                         or not fits(row, tokenizer, ids)):
                     continue
                 seen.add(key)
-                bucket = 30 if group in base_train_groups else pick("alignment-m/" + group) % 100
+                bucket = record_bucket(group)
                 if bucket < 4:
                     # 每类题每个来源组保留一个用例，避免同一记录的多个变体拉高分数。
                     eval_key = (row["task"], group)
@@ -289,26 +264,25 @@ def prepare(staged):
                     expected = json.loads(row["chosen"]) if row["task"] == "多轮 JSON 多字段修改" else row["chosen"]
                     case = {"id": key[:20], "category": row["task"], "messages": row["messages"], "expected": expected,
                             "group": group, "source": row["source"], "source_ref": row["source_ref"]}
-                    files["heldout"].write(json_text(case) + "\n")
+                    evaluation.write(json_text(case) + "\n")
                     counts["heldout"] += 1
                 elif bucket < 30:
                     split = "validation" if bucket < 6 else "train"
-                    files[split].write(json_text(row) + "\n")
-                    counts[f"dpo_added_{split}"] += 1
+                    counts[f"dpo_reserved_{split}"] += 1
                 else:
                     specialty.append(reformat(row))
                     counts["specialty_new"] += 1
                 counts[f"source/{row['source']}/{row['task']}"] += 1
     append_parquet(BASE_SPECIALTY, specialty, staged / "specialty.parquet")
 
-    counts.update({"general_added": len(general), "specialty_previous_correction": correction_count})
+    counts["general_added"] = len(general)
     stats = {
         "counts": dict(counts),
         "general_added_by_source": dict(Counter(r["source"] for r in general)),
         "specialty_added_by_task": dict(Counter(r["task"] for r in specialty)),
         "outputs_sha256": {path.name: sha256_file(path) for path in sorted(staged.iterdir())},
     }
-    if not all(counts[k] for k in ("general_added", "specialty_new", "dpo_added_train", "dpo_added_validation", "heldout")):
+    if not all(counts[k] for k in ("general_added", "specialty_new", "dpo_reserved_train", "dpo_reserved_validation", "heldout")):
         raise ValueError(f"数据构建缺少必要子集：{counts}")
     (staged / "manifest.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return stats
@@ -316,22 +290,27 @@ def prepare(staged):
 
 def main():
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    inputs = [BASE_SFT, BASE_SPECIALTY, TOKENIZER, *SUITES, Path(__file__),
+              Path(__file__).parent / "dpo/verified.py", RAW / "logiqa_train.txt", *(RAW / n for n in GUARDS),
+              *(RAW / n for n in ("math23k_train.json", "bq_corpus.zip", "sft_heldout.parquet",
+                                  "cn_rail_lines.json", TABLEQA, "public_notice_records.jsonl"))]
     with FileLock(str(OUTPUT) + ".lock"):
-        if not OUTPUT.exists() and LEGACY_OUTPUT.exists():
-            with FileLock(str(LEGACY_OUTPUT) + ".lock"):
-                LEGACY_OUTPUT.rename(OUTPUT)
-        if OUTPUT.exists():
-            manifest = json.loads((OUTPUT / "manifest.json").read_text(encoding="utf-8"))
-            for name, expected in manifest["outputs_sha256"].items():
-                if sha256_file(OUTPUT / name) != expected:
-                    raise ValueError(f"现有数据校验失败：{OUTPUT / name}")
-        else:
-            with TemporaryDirectory(prefix=".alignment-m-", dir=OUTPUT.parent) as temporary:
-                staged = Path(temporary) / "data"
-                staged.mkdir()
+        hashes = {str(p.relative_to(ROOT)): sha256_file(p) for p in inputs}
+        path = OUTPUT / "manifest.json"
+        manifest = json.loads(path.read_bytes()) if path.exists() else {}
+        if manifest.get("inputs_sha256") != hashes:
+            with TemporaryDirectory(prefix=".alignment-", dir=OUTPUT.parent) as tmp:
+                staged = Path(tmp)
                 manifest = prepare(staged)
-                staged.rename(OUTPUT)
-        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+                manifest["inputs_sha256"] = hashes
+                (staged / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+                OUTPUT.mkdir(exist_ok=True)
+                for name in [*manifest["outputs_sha256"], "manifest.json"]:
+                    (staged / name).replace(OUTPUT / name)
+        for name, expected in manifest["outputs_sha256"].items():
+            if sha256_file(OUTPUT / name) != expected:
+                raise ValueError(f"现有数据校验失败：{OUTPUT / name}")
+    print(json.dumps(manifest["counts"], ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

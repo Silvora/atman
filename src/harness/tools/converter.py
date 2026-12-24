@@ -3,7 +3,7 @@
 from fractions import Fraction
 import re
 
-from ..calculator import format_number
+from .calculator import format_number
 from ..registry import Tool, ToolError
 
 

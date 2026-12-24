@@ -31,16 +31,9 @@ case "$profile" in
 esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-ATMAN_RUN_TIMESTAMP=$(python -m src.run_directory)
-export ATMAN_RUN_TIMESTAMP
 if [[ $worker == false ]]; then
-    mkdir -p outputs/logs
-    log="$PWD/outputs/logs/pretrain_${profile}_${ATMAN_RUN_TIMESTAMP}.log"
-    set -o noclobber
-    : >"$log"
-    nohup bash scripts/pretrain.sh --worker "$profile" "$gpus" </dev/null >>"$log" 2>&1 &
-    printf '后台 PID：%s\n查看进度：tail -f %q\n' "$!" "$log"
-    exit 0
+    exec python -B -m src.background "outputs/logs/pretrain_${profile}.log" \
+        bash scripts/pretrain.sh --worker "$profile" "$gpus"
 fi
 
 child_pid=

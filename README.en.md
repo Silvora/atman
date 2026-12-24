@@ -4,7 +4,7 @@
 
 Atman is a family of small Chinese language models trained from scratch in PyTorch for text completion and instruction following.
 
-S and M share an 8,192-token vocabulary, a 512-token training window, and the same training workflow.
+S and M share an 8,192-token vocabulary, a 1,024-token pretraining window, and the same training workflow.
 
 **Tokenization and encoding → pretraining → SFT → optional DPO → reinforcement learning → optional domain fine-tuning**
 
@@ -37,14 +37,15 @@ These commands train a new model from scratch. The example uses M on two GPUs. U
 
 ```bash
 bash scripts/pretrain.sh m 0,1
+bash scripts/download_data.sh --sft
 bash scripts/sft.sh m 0,1
 bash scripts/rl.sh prepare
 bash scripts/rl.sh m 0,1
 ```
 
-One SFT run uses both general and task-specific data. The M workflow above starts reinforcement learning directly from the SFT `best.pt` and scores online samples against verifiable answers.
+One SFT run uses both general and task-specific data. The M workflow above starts reinforcement learning directly from the SFT `best.pt` and scores online samples against verifiable answers. [Optional DPO steps](docs/sft.en.md)
 
-Run `bash scripts/agent_web.sh` for the local web app or `bash scripts/agent.sh m` for terminal chat. See the [Agent guide](docs/agents.en.md).
+Run `bash scripts/agent_web.sh` or `bash scripts/agent.sh m` for local tools, role coordination and resumable tasks. Use `/auto` for model-directed calls. Install `requirements-mcp.txt` and add `--all` for search, document retrieval and memory. See the [Agent guide](docs/agents.en.md).
 
 ## Guides
 

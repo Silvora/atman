@@ -41,6 +41,8 @@
     textarea::placeholder { color: #728079; }
     .examples { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .8rem; }
     .examples > span { margin-right: 3px; }
+    #agent-actions { margin-top: 9px; }
+    #agent-actions button { color: var(--green); }
     .example { border: 1px solid var(--line); border-radius: 5px; background: transparent; padding: 5px 8px; }
     .example:hover, .copy:hover { border-color: #799688; background: #eef3ed; }
     fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -186,6 +188,7 @@
             <button type="button" class="example" data-prompt="夜里，最后一班火车停在了小镇的站台上。">故事开头</button>
             <button type="button" class="example" data-prompt="学习一门新知识时，">日常经验</button>
           </div>
+          <div class="examples" id="agent-actions" hidden aria-label="Agent 功能"></div>
           <div class="options">
             <div>
               <label for="length">最多生成 token 数</label>
@@ -195,7 +198,7 @@
               <label for="temperature">采样温度 <output id="temperature-display" for="temperature">0.0</output></label>
               <input id="temperature" type="range" min="0" max="2" step="0.1" value="0">
             </div>
-            <span id="tools-note" hidden>计算器 · 日期时间 · 单位换算<br>普通对话使用贪心解码</span>
+            <span id="tools-note" hidden>计算器 · 日期时间 · 单位换算<br><span id="mcp-note"></span></span>
           </div>
           <button type="submit" id="submit" class="submit" disabled>发送</button>
           <button type="button" id="reset-chat" class="copy" hidden>新对话</button>
@@ -310,6 +313,7 @@
     const agentToggle = el('agent');
     const agentSize = el('agent-size');
     let api = null, agentSession = null, agentRequest = null;
+    let memoryKey = null;
     const modelInfo = el('model-info');
     const modelInfoButton = el('model-info-button');
     const modelInfoPanel = el('model-info-panel');
@@ -630,9 +634,67 @@
       return result;
     }
 
+    function configureAgent(info) {
+      const tools = Array.isArray(info.tools) ? info.tools : [];
+      const actions = el('agent-actions');
+      actions.replaceChildren();
+      const add = (title, prompt) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'copy';
+        button.textContent = title;
+        button.title = prompt;
+        button.onclick = () => {
+          promptBox.value = prompt;
+          promptBox.setCustomValidity('');
+          promptBox.focus();
+        };
+        actions.append(button);
+      };
+      if (tools.includes('mcp.search.search_web')) add('联网搜索', '/search PyTorch');
+      if (tools.includes('mcp.web.fetch')) add('读取网页', '/fetch https://example.com/');
+      if (tools.includes('mcp.files.list_files')) add('文档目录', '/files');
+      if (info.knowledge) add('知识库', '/rag 词表有多少项');
+      if (info.planning) add('多步任务', '/plan 12*3 | 上一步+4');
+      if (info.autonomy && info.models[agentSize.value]) add('自主选工具', '/auto 三盒各有十二支笔，一共有几支？');
+      if (info.team) add('协作与复核', '/team 12*3 | 上一步米换算成厘米');
+      if (info.tasks) {
+        add('分步执行', '/pause 12*3 | 上一步+4');
+        add('查看任务', '/tasks');
+        add('继续任务', '/resume');
+      }
+      memoryKey = null;
+      if (info.memory || info.tasks) {
+        // 按页面来源和后端地址隔离浏览器凭证，不把记忆正文写入浏览器存储。
+        try {
+          const key = 'atman.memory.' + api;
+          let value = localStorage.getItem(key);
+          if (!/^[a-f0-9]{64}$/.test(value || '')) {
+            value = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+                               n => n.toString(16).padStart(2, '0')).join('');
+            localStorage.setItem(key, value);
+          }
+          memoryKey = value;
+          if (info.memory) {
+            add('记住', '/remember ');
+            add('查看记忆', '/memory');
+            add('删除记忆', '/forget ');
+          }
+        } catch { feedbackText('浏览器存储不可用，任务只能在当前会话继续。', true); }
+      }
+      actions.hidden = !actions.childElementCount;
+      const hints = [];
+      if (tools.includes('mcp.files.list_files')) hints.push('/read 文件名');
+      if (tools.includes('mcp.web.fetch')) hints.push('/fetch 网址');
+      if (info.memory && memoryKey) hints.push('/recall 关键词');
+      el('mcp-note').textContent = hints.join(' · ') ||
+        (tools.some(name => name.startsWith('mcp.')) ? '输入 /mcp 查看已授权工具' : '普通对话使用贪心解码');
+    }
+
     async function connectAgent() {
       submitButton.disabled = retryButton.hidden = agentSize.disabled = agentToggle.disabled = true;
       details.textContent = '正在连接 Agent…';
+      el('mcp-note').textContent = '';
       api = null;
       try {
         // 远程打开 serve . 时，Agent 和页面在同一台服务器上。
@@ -648,8 +710,9 @@
             const info = await response.json();
             if (info.service !== 'atman' || !info.models) continue;
             api = url;
+            configureAgent(info);
             details.textContent = info.models[agentSize.value]
-              ? 'Agent 已连接 · 首次普通对话时加载模型'
+              ? 'Agent 已连接 · 首次对话或自主选工具时加载模型'
               : '工具可用 · 当前规格缺少对话权重或分词器';
             submitButton.disabled = false;
             return;
@@ -664,6 +727,7 @@
 
     function switchMode() {
       const enabled = agentToggle.checked;
+      el('agent-actions').hidden = true;
       resetConversation();
       modelSelect.hidden = el('sampling').hidden = enabled;
       agentSize.hidden = el('tools-note').hidden = !enabled;
@@ -693,12 +757,17 @@
     agentSize.addEventListener('change', switchMode);
     retryButton.addEventListener('click', () => agentToggle.checked ? connectAgent() : loadSelectedModel());
 
-    function showCall(call) {
+    function showCall(call, index = null) {
       const record = document.createElement('details');
       record.className = 'tool-record';
       const title = document.createElement('summary');
-      const names = {calculator: '计算器', datetime: '日期时间', convert: '单位换算'};
-      title.textContent = '已调用 · ' + (names[call.tool] || call.tool);
+      const names = {calculator: '计算器', datetime: '日期时间', convert: '单位换算',
+        'mcp.files.list_files': 'MCP · 列出文件', 'mcp.files.read_file': 'MCP · 读取文件',
+        'mcp.web.fetch': 'MCP · 读取网页', 'mcp.search.search_web': '联网搜索',
+        knowledge: '知识库检索', extract: '提取摘要'};
+      const roles = {math: '计算', units: '换算', clock: '日期时间'};
+      const suffix = roles[call.role] ? ' · 已复核' : call.source === 'model' ? ' · 模型选择' : '';
+      title.textContent = (index === null ? '已调用 · ' : '第 ' + (index + 1) + ' 步 · ') + (names[call.tool] || call.tool) + suffix;
       const body = document.createElement('pre');
       body.textContent = JSON.stringify(call, null, 2);
       record.append(title, body);
@@ -714,7 +783,7 @@
       feedbackText('正在处理…');
       try {
         const reply = await postAgent('chat', {id: agentRequest, model: agentSize.value, prompt: question,
-          session: agentSession, max_new_tokens: Number(el('length').value)});
+          session: agentSession, memory_key: memoryKey, max_new_tokens: Number(el('length').value)});
         agentSession = reply.session;
         if (reply.route === 'chat') details.textContent = 'Agent 已连接';
         if (output.textContent) chatLine(output.textContent);
@@ -722,13 +791,25 @@
         chatLine(question);
         chatLine('助手', true);
         if (reply.tool_call) showCall(reply.tool_call);
+        if (reply.steps) reply.steps.forEach(showCall);
+        if (reply.events?.length) {
+          const record = document.createElement('details');
+          record.className = 'tool-record';
+          const title = document.createElement('summary');
+          title.textContent = '执行记录 · ' + reply.usage.attempts + ' 次调用 · ' + reply.usage.recoveries + ' 次纠错';
+          const body = document.createElement('pre');
+          body.textContent = JSON.stringify({usage: reply.usage, events: reply.events}, null, 2);
+          record.append(title, body);
+          transcript.append(record);
+        }
         placeholder.hidden = true;
         output.textContent = reply.answer || '（无回复）';
         el('reset-chat').hidden = output.hidden = el('copy').hidden = el('runtime').hidden = false;
         el('runtime').textContent = seconds(performance.now() - started);
-        sheet.scrollTop = sheet.scrollHeight;
-        if (reply.status !== 'error') promptBox.value = '';
-        feedbackText(({truncated: '已达到本轮生成上限。', clarify: '请补充信息。', error: '请检查输入。'})[reply.status] || '',
+        if (reply.steps || ['mcp', 'rag', 'memory'].includes(reply.route)) output.scrollIntoView({block: 'start'});
+        else sheet.scrollTop = sheet.scrollHeight;
+        if (reply.status !== 'error') promptBox.value = reply.task_id ? '/resume ' + reply.task_id : '';
+        feedbackText(({paused: '任务已保存，发送输入框中的命令即可继续。', truncated: '已达到本轮生成上限。', clarify: '请补充信息。', error: '请检查输入。'})[reply.status] || '',
                      reply.status === 'error');
       } catch (error) {
         if (error.name === 'TypeError' || error.name === 'TimeoutError') {
