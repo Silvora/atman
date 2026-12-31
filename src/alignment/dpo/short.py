@@ -19,7 +19,7 @@ from ..sft.multitask import user_keys
 from .data import SPLITS, prompt_hash
 from .expanded import error_rows, intact_pairs, json_rows
 from ...pretraining.data import sha256_file
-from ...training_config import DPO_CONFIG, load_config
+from ...utils.training_config import DPO_CONFIG, load_config
 
 
 MAX_CHOSEN = 128

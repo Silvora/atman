@@ -1,13 +1,47 @@
 """网页接口测试只启动临时回环端口，无需权重或 GPU。"""
 
 from http.client import HTTPConnection
+from io import StringIO
 import json
+import os
 from threading import Event, Thread
 import unittest
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from src.agents.runtime import Agent
 from src.agents.server import allowed_source, make_server
+from src.api import server as web
+
+
+class WebLaunchTests(unittest.TestCase):
+    def test_lan_default_does_not_require_a_token_or_a_terminal(self):
+        with (patch.dict(os.environ, {}, clear=True), patch('sys.argv', ['agent_web']),
+              patch('sys.stderr') as terminal, patch('sys.stdout', new_callable=StringIO) as out,
+              patch.object(web, 'make_server') as start):
+            for interactive in (True, False):
+                terminal.isatty.return_value = interactive
+                web.main()
+                self.assertEqual(start.call_args.args[0], 8765)
+                self.assertEqual(start.call_args.args[3], '0.0.0.0')
+                self.assertIsNone(start.call_args.kwargs['api_token'])
+            self.assertIn('内网免令牌', out.getvalue())
+            terminal.write.assert_not_called()
+
+    def test_configured_token_is_validated_and_never_printed(self):
+        with (patch.dict(os.environ, {}, clear=True), patch('sys.argv', ['agent_web']),
+              patch('sys.stderr', new_callable=StringIO) as err, patch('sys.stdout', new_callable=StringIO) as out,
+              patch.object(web, 'make_server') as start):
+            os.environ['ATMAN_API_TOKEN'] = 'short'
+            with self.assertRaises(SystemExit):
+                web.main()
+            self.assertIn('ATMAN_API_TOKEN', err.getvalue())
+            start.assert_not_called()
+            token = os.environ['ATMAN_API_TOKEN'] = uuid4().hex
+            web.main()
+            self.assertEqual(start.call_args.kwargs['api_token'], token)
+            self.assertNotIn(token, out.getvalue() + err.getvalue())
+            self.assertNotIn('内网免令牌', out.getvalue())
 
 
 class LocalToolTests(unittest.TestCase):
@@ -35,6 +69,20 @@ class LocalToolTests(unittest.TestCase):
 
 
 class WebTests(unittest.TestCase):
+    def test_tokenless_access_checks_direct_peer_not_forwarded_headers(self):
+        request = Mock()
+        request.server.api_token = None
+        request.server.bind_host = '0.0.0.0'
+        request.server.web_port = 3000
+        request.connection.getsockname.return_value = ('192.168.1.2', 8765)
+        request.headers = {'Host': '192.168.1.2:8765', 'X-Forwarded-For': '127.0.0.1'}
+        for peer in ('127.0.0.1', '10.0.1.2', '172.16.0.1', '172.31.255.1', '192.168.1.10'):
+            request.client_address = (peer, 1234)
+            self.assertTrue(web.Handler.allowed(request), peer)
+        for peer in ('172.15.255.1', '172.32.0.1', '192.0.2.1', '8.8.8.8', '169.254.1.2'):
+            request.client_address = (peer, 1234)
+            self.assertFalse(web.Handler.allowed(request), peer)
+
     def test_lan_sources(self):
         address = "192.0.2.10"
         host = address + ":8765"
@@ -94,6 +142,63 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.ask("3件", session=b["session"])[1]["answer"], "21 元")
         self.request("/api/agent/reset", {"session": a["session"]})
         self.assertEqual(self.ask("1+2", session=a["session"])[0], 410)
+
+    def test_distilled_chat_and_rl_are_independent(self):
+        state = self.http.state
+        self.assertFalse(state.tool_models)  # 普通蒸馏对话不依赖 --distilled-tools。
+        for size in ('s', 'm'):
+            key = 'distill-' + size
+            self.assertIn(key, self.request('/api/agent')[1]['models'])
+            self.assertIn(key, self.request('/api/health')[1]['files_ready'])
+            def generator(answer):
+                return Mock(return_value={'answer': answer, 'stopped': True, 'stop_reason': 'end'})
+            rl, student = generator('RL'), generator('蒸馏')
+            with patch.dict(state.models, {key: student, size: rl}):
+                status, reply = self.ask('打个招呼', model=key)
+                self.assertEqual((status, reply['answer']), (200, '蒸馏'))
+                self.assertEqual(self.ask('继续', model=size, session=reply['session'])[0], 410)
+                self.assertEqual(self.ask('继续', model=key, session=reply['session'])[1]['answer'], '蒸馏')
+                self.assertEqual(self.ask('打个招呼', model=size)[1]['answer'], 'RL')
+                self.assertEqual((student.call_count, rl.call_count), (2, 1))
+        self.assertEqual(self.ask('打个招呼', model='distill-l')[0], 400)
+        self.assertEqual(self.ask('打个招呼', model=['s'])[0], 400)
+
+    def test_distilled_chat_reuses_tool_weights(self):
+        state = web.Sessions('cpu', distilled_tools=True)
+        for size in ('s', 'm'):
+            model = state.models['distill-' + size]
+            self.assertIs(model, state.tool_models[size])
+            self.assertIsNot(model, state.models[size])
+            self.assertEqual(model.stage, 'distill')
+            self.assertIsNone(model.model)
+
+    def test_distilled_chat_is_selectable_without_tool_override(self):
+        _, info = self.request('/api/agent')
+        self.assertFalse(info['distilled_tools'])
+        self.assertEqual(set(info['models']), {'s', 'm', 'distill-s', 'distill-m'})
+        for size in ('s', 'm'):
+            student = 'distill-' + size
+            self.assertEqual(self.http.state.models[student].stage, 'distill')
+            self.assertEqual(self.http.state.models[student].size, size)
+            reply = {'stopped': True, 'stop_reason': 'end'}
+            with patch.dict(self.http.state.models, {
+                size: Mock(return_value={**reply, 'answer': 'RL'}),
+                student: Mock(return_value={**reply, 'answer': '蒸馏'}),
+            }):
+                status, first = self.ask('你好', model=student)
+                self.assertEqual((status, first['answer']), (200, '蒸馏'))
+                self.assertEqual(self.ask('继续', model=size, session=first['session'])[0], 410)
+                self.assertEqual(self.ask('继续', model=student, session=first['session'])[1]['answer'], '蒸馏')
+                self.assertEqual(self.ask('你好', model=size)[1]['answer'], 'RL')
+        for invalid in ('distill-x', '../distill-s', ['s']):
+            self.assertEqual(self.ask('你好', model=invalid)[0], 400)
+
+    def test_distilled_chat_and_tool_planner_share_weights(self):
+        state = web.Sessions(device='cpu', distilled_tools=True)
+        for size in ('s', 'm'):
+            self.assertIs(state.models['distill-' + size], state.tool_models[size])
+            self.assertIsNot(state.models[size], state.tool_models[size])
+            self.assertIsNone(state.tool_models[size].model)
 
     def test_cancel_preserves_pending_question(self):
         state = self.http.state

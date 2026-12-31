@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from src.alignment.evaluate import SUITE, evaluate_dialogues, exact_answer, summarize
+from src.benchmarks.model import SUITE, evaluate_dialogues, exact_answer, summarize
 
 
 class MultiTaskEvalTests(unittest.TestCase):

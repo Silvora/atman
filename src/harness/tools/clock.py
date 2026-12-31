@@ -34,7 +34,7 @@ def validate(args):
         raise ToolError("invalid_arguments", "请指定支持的时区和查询类型。")
 
 
-def read_clock(args):
+def read_clock(args, *, instant=None):
     zone = args["zone"]
     try:
         tz = ZoneInfo(ZONES[zone])
@@ -43,7 +43,8 @@ def read_clock(args):
         if zone not in offsets:
             raise ToolError("timezone_missing", "当前环境缺少时区数据，请安装 tzdata。") from None
         tz = timezone(timedelta(hours=offsets[zone]))
-    now = datetime.now(tz)
+    # 评测可传入带时区的固定时刻，线上请求始终读取系统时间。
+    now = datetime.now(tz) if instant is None else instant.astimezone(tz)
     weekday = "星期" + "一二三四五六日"[now.weekday()]
     if args["kind"] == "weekday":
         return weekday

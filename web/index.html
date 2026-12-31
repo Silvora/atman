@@ -2,224 +2,333 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Atman</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <title>Atman · 对话</title>
   <style>
     :root {
       color-scheme: light;
-      --ink: #202e28;
-      --muted: #57685f;
-      --line: #d3dcd3;
-      --green: #195b43;
-      --paper: #fffefb;
-      font-family: "DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-      color: var(--ink);
-      background: #f3f5ef;
+      --paper: #f9faf7; --surface: #fff; --ink: #182f2c; --body: #2d3a39;
+      --quiet: #61706c; --dim: #73807c; --line: #dfe6e1; --wash: #edf1ee; --accent: #116b5e;
+      --mint: #e2f1eb; --send: #116b5e; --error: #ae4031; --orange: #cb7849; --violet: #7e72a8;
+      --shadow: 0 14px 42px -16px #14362e22, 0 3px 8px #14262005;
+      --float: 0 12px 45px #18372f1a, 0 2px 6px #18372f08;
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--ink); background: var(--paper);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --paper: #101b1b; --surface: #1b2a29; --ink: #edf4ef; --body: #dce7e4; --quiet: #adbfba;
+      --dim: #9eafab; --line: #354844; --wash: #223432; --accent: #89dac5; --mint: #24453f;
+      --send: #258675; --error: #ff9989; --orange: #e9a77d; --violet: #b7ade4;
+      --shadow: 0 12px 40px #0002; --float: 0 14px 40px #0004;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-    button, input, textarea, select { font: inherit; color: inherit; }
-    button { cursor: pointer; }
-    button:disabled, fieldset:disabled button { cursor: default; opacity: .58; }
-    :focus-visible { outline: 3px solid #33916d; outline-offset: 3px; }
     [hidden] { display: none !important; }
-    .wrap { width: min(calc(100% - 56px), 1160px); margin: auto; }
-    header { border-bottom: 1px solid var(--line); }
-    .bar { min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-    .brand { font: 600 32px/1 "Baskervville", Georgia, serif; letter-spacing: -.07em; }
-    main { flex: 1; display: flex; flex-direction: column; padding-block: clamp(20px, 3.5vw, 44px); }
-    .desk { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; background: var(--paper);
-            border: 1px solid #c7d3c8; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 26px #263e3010; }
-    .compose, .result { min-width: 0; padding: clamp(20px, 2.8vw, 38px); }
-    .compose { border-right: 1px solid var(--line); }
-    .result { background: #fbfcf7; display: flex; flex-direction: column; }
-    h2, .field-title { display: block; font-weight: 650; font-size: 1.06rem; margin: 0; }
-    .reading { font-family: "Source Han Serif SC", "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
-               font-size: 1.13rem; line-height: 1.95; }
-    textarea { width: 100%; resize: vertical; min-height: 180px; padding: 16px 18px; margin: 15px 0 8px;
-               border: 1px solid #b8c7ba; border-radius: 7px; background: white; }
-    textarea::placeholder { color: #728079; }
-    .examples { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .8rem; }
-    .examples > span { margin-right: 3px; }
-    #agent-actions { margin-top: 9px; }
-    #agent-actions button { color: var(--green); }
-    .example { border: 1px solid var(--line); border-radius: 5px; background: transparent; padding: 5px 8px; }
-    .example:hover, .copy:hover { border-color: #799688; background: #eef3ed; }
-    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-    .options { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line);
-               display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-    .options label { display: flex; justify-content: space-between; align-items: baseline; font-size: .86rem; color: var(--muted); margin-bottom: 8px; }
-    input[type=number] { width: 100%; padding: 7px 10px; background: white; border: 1px solid #b8c7ba; border-radius: 5px; }
-    input[type=range] { width: 100%; height: 28px; margin: 2px 0; accent-color: var(--green); cursor: pointer; }
-    output, #runtime { font-variant-numeric: tabular-nums; }
-    .submit { margin-top: 22px; min-height: 43px; background: var(--green); color: white; font-weight: 650;
-              padding: 8px 20px; border: 0; border-radius: 6px; }
-    .submit:not(:disabled):hover { background: #104632; }
-    .result-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
-    .copy { font-size: .81rem; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; }
-    .model-picker { min-width: 0; }
-    .model-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .model-picker select { border: 1px solid #a4b6a9; border-radius: 5px; background: var(--paper); padding: 5px 8px; }
-    .model-controls label { white-space: nowrap; }
-    .model-controls select { min-width: 0; }
-    .agent-toggle { display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
-                    font-size: .9rem; margin-right: 12px; font-weight: 600; }
-    #agent { appearance: none; width: 35px; height: 20px; padding: 3px; margin: 0;
-             border-radius: 12px; background: #89968d; cursor: pointer; }
-    #agent::before { content: ""; display: block; width: 14px; height: 14px; background: white;
-                     border-radius: 50%; transition: transform .15s ease; }
-    #agent:checked { background: var(--green); }
-    #agent:checked::before { transform: translateX(15px); }
-    #agent:disabled { opacity: .6; }
-    .tool-record { background: #edf5ee; border: 1px solid #cedfd1; color: #254f3e; border-radius: 8px;
-                   margin: 3px 0; padding: 6px 12px; font-size: .84rem; line-height: 21px; }
-    .tool-record summary { cursor: pointer; font-weight: 600; }
-    .tool-record pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
-    #tools-note { color: var(--muted); font-size: .84rem; align-self: center; line-height: 1.6; }
-    .model-info { position: relative; flex: none; }
-    .model-info-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
-                         border: 1px solid #a4b6a9; border-radius: 50%; background: var(--paper);
-                         color: var(--green); font: 700 1rem/1 Georgia, serif; }
-    .model-info-button:hover, .model-info-button[aria-expanded="true"] { background: #e8efe7; border-color: var(--green); }
-    .model-info-popup { position: absolute; inset-block-start: 100%; inset-inline-end: 0; z-index: 2;
-                        width: min(19rem, calc(100vw - 28px)); padding-top: 8px; }
-    .model-info-card { padding: 14px 16px; background: var(--paper); border: 1px solid var(--line);
-                       border-radius: 10px; box-shadow: 0 8px 26px #263e3026; }
-    .model-info-card p { margin: 6px 0 12px; color: var(--muted); font-size: .86rem; line-height: 1.55; }
-    .model-info-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px;
-                          margin: 0; font-size: .82rem; }
-    .model-info-card dt { color: var(--muted); }
-    .model-info-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-    .model-load { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; color: var(--muted); font-size: .85rem; }
-    .model-load:has(#load-details:empty) { margin: 0; }
-    #load-progress { width: 8rem; accent-color: var(--green); }
-    #stop { margin-left: 12px; }
-    .sheet { background: repeating-linear-gradient(transparent 0, transparent calc(2.2rem - 1px), #dce4d9 calc(2.2rem - 1px), #dce4d9 2.2rem);
-             flex: 1; min-height: 205px; contain: size; overflow-y: auto;
-             scrollbar-gutter: stable; background-attachment: local; }
-    #completion, #placeholder { margin: 0; padding: 0; line-height: 2.2rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-    #placeholder { color: var(--muted); font-size: .94rem; }
-    #transcript p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 2.2rem; }
-    #transcript .speaker { color: var(--green); font-weight: 650; font-size: .85rem; }
-    #runtime, #feedback { font-size: .82rem; color: var(--muted); }
-    #runtime { margin: 14px 0 0; text-align: right; }
-    #feedback:not(:empty) { display: block; margin-top: 12px; }
-    #feedback.error { color: #933d2f; }
-    @media (max-width: 740px) {
-      .wrap { width: min(calc(100% - 28px), 580px); }
-      .bar { min-height: 56px; }
-      .desk { grid-template-columns: 1fr; }
-      .compose { border-right: 0; border-bottom: 1px solid var(--line); }
-      .options { gap: 15px; }
-      textarea { min-height: 142px; }
-      .sheet { flex: none; height: clamp(260px, 55dvh, 600px); }
+    body, h1, h2, p, dl, dd, fieldset { margin: 0; }
+    body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+    body::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: -1;
+      background: radial-gradient(ellipse 58% 45% at 50% 44%, color-mix(in srgb, var(--mint) 32%, transparent), transparent); }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button, select, fieldset, textarea { border: 0; padding: 0; background: none; min-width: 0; }
+    button, select, input[type=range], input[type=checkbox] { cursor: pointer; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap;
+      border-radius: 10px; transition: background .15s, color .15s, box-shadow .15s; }
+    button:disabled, select:disabled, input:disabled { cursor: default; opacity: .55; }
+    button:not(:disabled):hover { background: var(--wash); color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    ::selection { background: var(--mint); color: var(--ink); }
+    .sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+    svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .logo { width: 37px; height: 37px; color: var(--accent); stroke: none; fill: currentColor; }
+    .icon { width: 36px; height: 36px; color: var(--quiet); flex: none; }
+    header, .head-actions, .brand, .mode, .mode span, .toolbar, .picker, .row, .meta, .status, .examples { display: flex; align-items: center; }
+    header { flex: none; position: relative; justify-content: space-between; padding: 22px clamp(20px,3vw,48px); }
+    .brand { gap: 9px; font: 600 30px/1 Georgia, 'Times New Roman', serif; letter-spacing: -.045em; }
+    .mode { position: absolute; left: 50%; transform: translateX(-50%); padding: 4px; background: var(--wash);
+      border: 1px solid color-mix(in srgb,var(--line) 64%,transparent); border-radius: 15px; cursor: pointer; font-size: 14px; }
+    .mode span { justify-content: center; gap: 7px; height: 33px; width: 104px; border-radius: 11px; color: var(--quiet); font-weight: 500; }
+    .mode svg { width: 16px; }
+    #agent:not(:checked) ~ .local, #agent:checked ~ .remote { color: var(--accent); background: var(--surface); box-shadow: 0 1px 5px #172e2514; font-weight: 600; }
+    .mode:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .mode:has(:disabled) { cursor: default; opacity: .7; }
+    .head-actions { gap: 16px; }
+    #reset-chat, .example, #approval button { font-size: 14px; background: var(--surface); border: 1px solid var(--line); padding: 8px 15px; }
+    #reset-chat { border-radius: 12px; color: var(--body); }
+    #reset-chat:hover, .example:hover, #approval button:hover { background: var(--wash); }
+    :root:not([data-theme=dark]) .sun, :root[data-theme=dark] .moon { display: none; }
+    main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .welcome { text-align: center; flex: none; width: 100%; }
+    #landscape { display: block; margin: 0 auto; width: min(600px, 92vw, 69vh); height: auto; }
+    h1 { font-size: clamp(29px, 2.5vw, 38px); line-height: 1.4; font-weight: 570; letter-spacing: .035em; margin: 12px 0 32px; }
+    #compose, .conversation { width: min(780px, calc(100% - 56px)); margin-inline: auto; flex: none; }
+    #compose { position: relative; }
+    .composer { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 25px; box-shadow: var(--shadow);
+      padding: 20px 18px 15px; transition: border-color .16s, box-shadow .16s; }
+    .composer:has(textarea:focus) { border-color: color-mix(in srgb,var(--accent) 45%,var(--line)); box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb,var(--accent) 5%,transparent); }
+    #prompt { display: block; width: 100%; resize: none; line-height: 1.6; font-size: 17px; min-height: 64px;
+      max-height: min(26dvh,200px); padding: 1px 6px; color: var(--body); outline: none; overflow-y: auto; }
+    #prompt::placeholder { color: var(--dim); opacity: .9; }
+    .toolbar { gap: 6px; margin-top: 10px; font-size: 14px; }
+    .picker { gap: 8px; padding: 0 11px; height: 36px; min-width: 0; border: 1px solid var(--line);
+      background: var(--surface); border-radius: 12px; font-weight: 550; color: var(--body); }
+    .picker svg { width: 17px; color: var(--accent); }
+    .picker .down { width: 14px; color: var(--quiet); transition: transform .16s ease; }
+    #model-name { overflow: hidden; text-overflow: ellipsis; }
+    #model-label[aria-expanded=true] { color: var(--accent); border-color: var(--accent); background: var(--mint); }
+    .picker[aria-expanded=true] .down { transform: rotate(180deg); color: inherit; }
+    #model-menu { left: 16px; width: min(292px,calc(100% - 32px)); padding: 7px; border-radius: 17px;
+      overscroll-behavior: contain; scrollbar-width: thin; scroll-padding-block: 8px; }
+    #model-menu [role=group] + [role=group] { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+    .model-group { padding: 6px 10px; color: var(--quiet); font-size: 12px; font-weight: 500; }
+    .model-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; border-radius: 11px; padding: 6px 10px;
+      color: var(--body); font-weight: 550; cursor: pointer; }
+    .model-choice:hover { background: var(--wash); }
+    .model-choice:focus-visible { outline-offset: -2px; }
+    .model-choice[aria-selected=true] { background: var(--mint); color: var(--accent); }
+    .model-choice .layers { width: 27px; height: 27px; padding: 5px; border-radius: 8px; color: var(--accent);
+      background: color-mix(in srgb,currentColor 9%,transparent); }
+    .model-choice .small { color: var(--violet); }
+    .model-choice small { color: var(--quiet); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+    .model-choice .check { margin-left: auto; stroke-width: 2.4; }
+    .model-choice[aria-selected=false] .check { visibility: hidden; }
+    .tool { color: var(--quiet); height: 36px; padding: 0 10px; font-weight: 500; }
+    .tool[aria-expanded=true] { background: var(--mint); color: var(--accent); }
+    .divider { height: 16px; width: 1px; background: var(--line); margin: 0 3px; }
+    #submit, #stop { position: absolute; right: 17px; bottom: 14px; border-radius: 50%; width: 40px; height: 40px;
+      background: var(--send); color: white; font-size: 0; gap: 0; opacity: 1; }
+    #submit::before, #stop::before { content: ''; width: 23px; height: 23px; background: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20V4m-7 7 7-7 7 7'/%3E%3C/svg%3E") center/contain no-repeat; }
+    #stop::before { mask: none; border-radius: 3px; width: 14px; height: 14px; }
+    #submit:not(:disabled):hover, #stop:hover { filter: brightness(1.16); }
+    #submit:disabled { background: color-mix(in srgb,var(--send) 78%,var(--surface)); }
+    .toolbar { padding-right: 46px; }
+    .examples { justify-content: center; flex-wrap: wrap; gap: 12px; margin: 25px auto 0; }
+    .example { border-radius: 100px; gap: 9px; padding: 9px 17px; color: var(--body); background: color-mix(in srgb,var(--surface) 65%,transparent); }
+    .example svg { width: 17px; color: var(--accent); }
+    .example:nth-child(2) svg { color: var(--orange); }
+    .example:nth-child(3) svg { color: var(--violet); }
+    .example:nth-child(4) svg { color: #5287ad; }
+    .status { justify-content: center; gap: 8px; color: var(--quiet); flex-wrap: wrap; font-size: 12px; text-align: center; margin-top: 10px; }
+    .status:empty, .status span:empty, .status:has(#load-details:empty):has(#feedback:empty):has(#retry-model[hidden]) { display: none; }
+    .status .error, #retry-model { color: var(--error); }
+    #retry-model { font-weight: 600; text-decoration: underline; }
+    progress { width: 94px; height: 5px; accent-color: var(--accent); }
+    footer { flex: none; color: var(--dim); text-align: center; font-size: 12px; letter-spacing: .02em; padding: 14px 10px max(18px, env(safe-area-inset-bottom)); }
+    main:not(.started) { padding-bottom: 7vh; }
+    main.started { justify-content: flex-end; }
+    .started .welcome, .started .examples, main:not(.started) .sheet { display: none; }
+    .sheet { width: 100%; flex: 1; overflow-y: auto; overscroll-behavior: contain; min-height: 0; margin-bottom: 12px; }
+    .conversation { padding: 22px 5px 12px; font-size: 16px; line-height: 1.85; color: var(--body); overflow-wrap: anywhere; }
+    .reading, .question { white-space: pre-wrap; }
+    .question { width: fit-content; margin: 28px 0 24px auto; max-width: 84%; padding: 10px 18px; border-radius: 20px 20px 5px 20px; background: var(--mint); }
+    .question:first-child { margin-top: 0; }
+    .speaker { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 9px; }
+    .speaker svg { width: 27px; height: 27px; }
+    .reading, .tool-record, .meta, #placeholder { margin-left: 35px; }
+    .meta { margin-top: 10px; gap: 7px; color: var(--dim); font-size: 12px; }
+    #placeholder { color: var(--quiet); }
+    #placeholder::after { content: ' …'; }
+    .tool-record { margin-block: 10px; background: var(--surface); border: 1px solid var(--line); padding: 8px 13px; border-radius: 13px; font-size: 13px; }
+    summary { color: var(--accent); cursor: pointer; }
+    pre { margin: 8px 0; padding: 10px; background: var(--wash); max-height: 220px; overflow: auto; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #approval { border-color: var(--accent); padding: 12px; }
+    #approval button { margin-right: 8px; }
+    #approval button:first-of-type { background: var(--send); color: white; }
+    .started #prompt { min-height: 44px; }
+    .started #compose { margin-top: 4px; }
+    .started .composer { padding-top: 15px; }
+    .panel, dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 19px; box-shadow: var(--float); }
+    .panel { position: absolute; left: 9px; bottom: 64px; padding: 18px; width: min(340px,calc(100% - 18px)); z-index: 2; font-size: 14px; max-height: min(50dvh, var(--room, 100dvh)); overflow-y: auto; }
+    .row { justify-content: space-between; gap: 10px; }
+    .row h2, .panel h2 { font-size: 16px; line-height: 1.45; }
+    #model-info-button { width: 25px; }
+    #model-info-button svg { width: 16px; }
+    #model-info-description, #tools-note, #identity-option { color: var(--quiet); font-size: 13px; }
+    #model-info-description, #tools-note, #identity-option, .control { margin-top: 13px; display: block; }
+    #model-info-specs { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; border-top: 1px solid var(--line); padding-top: 11px; margin-top: 12px; font-size: 13px; }
+    dt { color: var(--quiet); } dd { text-align: right; }
+    input { accent-color: var(--accent); }
+    #length { padding: 4px 8px; border: 1px solid var(--line); width: 78px; border-radius: 8px; background: var(--paper); }
+    #temperature { width: 100%; margin: 10px 0 0; }
+    #use-identity { vertical-align: -2px; margin: 0 5px 0 0; }
+    dialog { padding: 20px; width: min(530px,calc(100% - 32px)); max-height: 88dvh; }
+    dialog::backdrop { background: #12272344; backdrop-filter: blur(4px); }
+    #filter, #access-token { width: 100%; margin: 12px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); }
+    #access { width: min(410px,calc(100% - 32px)); }
+    #access p { font-size: 14px; color: var(--quiet); margin-block: 10px; overflow-wrap: anywhere; }
+    #access button { padding: 8px 16px; background: var(--wash); font-size: 14px; }
+    #access button[type=submit] { background: var(--send); color: white; }
+    #agent-actions { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; font-size: 14px; }
+    #agent-actions button { background: var(--wash); padding: 10px 0; }
+    #agent-actions button:hover { background: var(--mint); color: var(--accent); }
+    #agent-actions h3 { grid-column: 1/-1; color: var(--quiet); font-weight: 500; margin: 8px 0 2px; font-size: 13px; }
+    #agent-actions h3:has(+ h3), #agent-actions h3:last-child { display: none; }
+    @media (max-width: 680px) {
+      header { padding: 16px; } .brand { gap: 5px; font-size: 24px; } .logo { width: 28px; height: 28px; }
+      .head-actions { gap: 4px; } #reset-chat { border: none; padding: 0; background: none; width: 36px; height: 36px; }
+      #reset-chat span, .mode svg, .tool span { display: none; }
+      .mode { position: static; transform: none; font-size: 13px; padding: 3px; border-radius: 12px; } .mode span { width: 64px; height: 30px; border-radius: 9px; }
+      h1 { font-size: 27px; margin: 12px auto 26px; } #landscape { width: 100%; }
+      #compose, .conversation { width: calc(100% - 28px); } .conversation { padding-inline: 3px; }
+      .composer { padding: 15px 12px 11px; border-radius: 20px; } #prompt { font-size: 16px; min-height: 60px; }
+      .toolbar { padding-right: 40px; gap: 3px; } .picker { padding: 0 9px; gap: 5px; font-size: 13px; }
+      .tool { width: 34px; padding: 0; flex: none; } .divider { display: none; }
+      #submit, #stop { width: 36px; height: 36px; right: 12px; bottom: 11px; }
+      .examples { gap: 9px; margin: 20px auto 0; max-width: 275px; }
+      .example { font-size: 13px; padding: 8px 14px; gap: 7px; }
+      .reading, .tool-record, .meta, #placeholder { margin-left: 0; }
+      .panel { bottom: 56px; }
+      #model-menu { left: 10px; width: min(292px,calc(100% - 20px)); }
+      footer { font-size: 11px; padding-block: 10px max(12px,env(safe-area-inset-bottom)); }
     }
-    @media (max-width: 540px) {
-      .bar { flex-wrap: wrap; padding-block: 12px; gap: 10px; }
-      .model-picker { width: 100%; }
-      .model-controls select { flex: 1; }
-      .agent-toggle { margin-right: 3px; }
-    }
-    @media (max-width: 400px) {
-      .bar { gap: 10px; }
-      .brand { font-size: 24px; }
-      .model-controls { gap: 6px; }
-    }
+    @media (max-width: 380px) { .brand span { display: none; } #agent-actions { grid-template-columns: repeat(2,1fr); } }
+    @media (max-height: 700px) { main:not(.started) { padding-bottom: 2vh; } #landscape { width: min(400px,85vw); } h1 { font-size: 26px; margin: 6px auto 19px; } }
+    @media (max-height: 560px) { #landscape, footer, .examples { display: none; } main { padding-bottom: 10px; } header { padding-block: 8px; } .panel { bottom: 58px; } }
+    @media (max-height: 750px) { main:not(.started):has(.expanded) #landscape { display: none; } }
+    @media (max-height: 410px) { .welcome { display: none; } #prompt { min-height: 32px; } .toolbar { margin-top: 2px; } }
   </style>
 </head>
 <body>
-  <header><div class="wrap bar">
-    <span class="brand" lang="en">Atman</span>
-    <div class="model-picker">
-      <div class="model-controls">
-        <label class="agent-toggle"><input id="agent" type="checkbox" role="switch" disabled>Agent</label>
-        <label id="model-label" for="model-select">模型</label>
-        <select id="agent-size" hidden>
-          <option value="m">M · Agent</option>
-          <option value="s">S · Agent</option>
-        </select>
-        <select id="model-select" disabled>
-          <option value="" selected disabled>请选择模型</option>
-          <optgroup label="强化学习 · 对话">
-            <option value="rl-m" data-stage="rl">M · 强化学习</option>
-            <option value="rl-s" data-stage="rl">S · 强化学习</option>
-          </optgroup>
-          <optgroup label="SFT · 对话">
-            <option value="sft-multitask-m" data-stage="targeted_sft">M · SFT</option>
-            <option value="sft-multitask-s" data-stage="targeted_sft">S · SFT</option>
-          </optgroup>
-          <optgroup label="通用 SFT · 对话">
-            <option value="sft-m" data-stage="sft">M · 通用 SFT</option>
-            <option value="sft-s" data-stage="sft">S · 通用 SFT</option>
-          </optgroup>
-          <optgroup label="预训练基座 · 文本续写">
-            <option value="m" data-stage="pretrain">M · 预训练基座</option>
-            <option value="s" data-stage="pretrain">S · 预训练基座</option>
-          </optgroup>
-        </select>
-        <div class="model-info" id="model-info" hidden>
-          <button type="button" class="model-info-button" id="model-info-button" aria-label="模型详情"
-                  aria-controls="model-info-panel" aria-expanded="false">i</button>
-          <div class="model-info-popup" id="model-info-panel" role="region" aria-labelledby="model-info-title" hidden>
-            <div class="model-info-card">
-              <strong id="model-info-title"></strong>
-              <p id="model-info-description"></p>
-              <dl id="model-info-specs"></dl>
-            </div>
-          </div>
+  <svg class="sr" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 40 40">
+      <circle cx="28.5" cy="9" r="4.2" fill="#e2865d"/>
+      <path d="M1 30C8 25 13 5 18 5c5 0 9 20 21 25-6 1-14-4-20.7-15C13 26 7 30 1 30Z"/>
+      <path d="M7 33c4-2 8-6 11.4-12 4 6 9 9 17 11-7 2-13 0-17-4-3 3-7 5-11.4 5Z"/>
+    </symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C8 3 5 4 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-3 0-6-1-10 2v14"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M17 3a2.5 2.5 0 1 1 3.5 3.5L12 15l-4 1 1-4Z"/></symbol>
+    <symbol id="extract" viewBox="0 0 24 24"><rect x="4" y="3" width="15" height="18" rx="3"/><path d="M8 8h7m-7 4h5m-5 4h3m4-1 2 2 5-6"/></symbol>
+    <symbol id="bulb" viewBox="0 0 24 24"><path d="M9 17c0-3-4-4-4-8a7 7 0 1 1 14 0c0 4-4 5-4 8ZM10 21h4M12 17v-5l-2-2m2 2 2-2"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M14 6.5h7m-3.5-3.5v7"/></symbol>
+  </svg>
+  <header>
+    <div class="brand" lang="en"><svg class="logo" aria-hidden="true"><use href="#mark"/></svg><span>Atman</span></div>
+    <div class="mode" id="modes">
+      <input id="agent" class="sr" type="checkbox" role="switch" aria-label="Agent 模式" disabled>
+      <span class="local"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>本地模型</span>
+      <span class="remote"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="5"/><path d="M12 7V3H9m-1 9v3m8-3v3M1 13v2m22-2v2"/></svg>Agent</span>
+    </div>
+    <div class="head-actions">
+      <button class="icon" id="theme" type="button" aria-label="切换深浅色" title="切换深浅色">
+        <svg class="moon" viewBox="0 0 24 24"><path d="M20.9 14A9 9 0 0 1 10 3.1 9 9 0 1 0 20.9 14Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+      </button>
+      <button type="button" id="reset-chat" aria-label="新对话" title="新对话"><svg><use href="#edit"/></svg><span>新对话</span></button>
+    </div>
+  </header>
+  <main id="workspace">
+    <section class="welcome">
+      <canvas id="landscape" width="1500" height="420" aria-hidden="true"></canvas>
+      <h1 id="greeting">今天想聊点什么？</h1>
+    </section>
+    <section class="sheet" id="sheet" tabindex="0" aria-labelledby="result-title" aria-busy="false">
+      <div class="conversation">
+        <h2 class="sr" id="result-title">对话记录</h2>
+        <div id="transcript"></div>
+        <p id="placeholder" hidden></p>
+        <p id="completion" class="reading" hidden></p>
+        <div class="meta">
+          <button id="copy" class="icon" type="button" title="复制回复" aria-label="复制回复" hidden><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></svg></button>
+          <span id="runtime" hidden></span>
         </div>
       </div>
-    </div>
-  </div></header>
-  <main class="wrap">
-    <div class="model-load">
-      <button type="button" class="copy" id="retry-model" hidden>重新加载</button>
-      <progress id="load-progress" aria-label="权重读取进度" hidden></progress>
-      <span id="load-details" role="status"></span>
-    </div>
-    <div class="desk">
-      <form class="compose" id="compose">
+    </section>
+    <form id="compose">
+      <div class="composer">
         <fieldset id="fields">
-          <label for="prompt" class="field-title">你的问题</label>
-          <textarea class="reading" id="prompt" name="prompt" required placeholder="输入问题…"></textarea>
-          <div class="examples" aria-label="示例">
-            <span>试试</span>
-            <button type="button" class="example" data-prompt="人工智能是一种">概念解释</button>
-            <button type="button" class="example" data-prompt="夜里，最后一班火车停在了小镇的站台上。">故事开头</button>
-            <button type="button" class="example" data-prompt="学习一门新知识时，">日常经验</button>
-          </div>
-          <div class="examples" id="agent-actions" hidden aria-label="Agent 功能"></div>
-          <div class="options">
-            <div>
-              <label for="length">最多生成 token 数</label>
-              <input id="length" type="number" inputmode="numeric" min="1" max="512" step="1" value="128" required>
+          <label class="sr" for="prompt">你的问题</label>
+          <textarea id="prompt" name="prompt" rows="1" required placeholder="输入消息，和 Atman 聊聊…"></textarea>
+          <div class="toolbar">
+            <button type="button" class="picker" id="model-label" aria-haspopup="listbox" aria-controls="model-menu" aria-expanded="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>
+              <span id="model-name">选择模型</span>
+              <svg class="down" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="panel" id="model-menu" role="listbox" aria-label="选择模型" hidden></div>
+            <template id="model-choice">
+              <div class="model-choice" role="option" tabindex="-1">
+                <svg class="layers" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+                <span></span><small></small>
+                <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+              </div>
+            </template>
+            <div hidden>
+              <select id="agent-size" aria-label="Agent 模型">
+                <optgroup label="蒸馏 · Agent">
+                  <option value="distill-m" data-stage="distill" disabled>M · 蒸馏</option><option value="distill-s" data-stage="distill" disabled>S · 蒸馏</option>
+                </optgroup>
+                <optgroup label="强化学习 · Agent">
+                  <option value="m" data-stage="rl" selected>M · 强化学习</option><option value="s" data-stage="rl">S · 强化学习</option>
+                </optgroup>
+              </select>
+              <select id="model-select" aria-label="本地模型" disabled>
+                <option value="" selected disabled>选择模型</option>
+                <optgroup label="蒸馏 · 对话">
+                  <option value="distill-m" data-stage="distill">M · 蒸馏</option><option value="distill-s" data-stage="distill">S · 蒸馏</option>
+                </optgroup>
+                <optgroup label="强化学习 · 对话">
+                  <option value="rl-m" data-stage="rl">M · 强化学习</option><option value="rl-s" data-stage="rl">S · 强化学习</option>
+                </optgroup>
+                <optgroup label="混合 SFT · 对话">
+                  <option value="sft-multitask-m" data-stage="targeted_sft">M · 混合 SFT</option><option value="sft-multitask-s" data-stage="targeted_sft">S · 混合 SFT</option>
+                </optgroup>
+                <optgroup label="通用 SFT · 对话">
+                  <option value="sft-m" data-stage="sft">M · 通用 SFT</option><option value="sft-s" data-stage="sft">S · 通用 SFT</option>
+                </optgroup>
+                <optgroup label="预训练基座 · 文本续写">
+                  <option value="m" data-stage="pretrain">M · 预训练基座</option><option value="s" data-stage="pretrain">S · 预训练基座</option>
+                </optgroup>
+              </select>
             </div>
-            <div id="sampling">
-              <label for="temperature">采样温度 <output id="temperature-display" for="temperature">0.0</output></label>
-              <input id="temperature" type="range" min="0" max="2" step="0.1" value="0">
+            <div id="model-info" hidden>
+              <button type="button" class="icon" id="model-info-button" aria-label="模型详情" aria-controls="model-info-panel" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/></svg></button>
+              <div id="model-info-panel" class="panel" role="region" aria-labelledby="model-info-title" hidden>
+                <h2 id="model-info-title"></h2><p id="model-info-description"></p><dl id="model-info-specs"></dl>
+              </div>
             </div>
-            <span id="tools-note" hidden>计算器 · 日期时间 · 单位换算<br><span id="mcp-note"></span></span>
+            <span class="divider"></span>
+            <button type="button" class="tool" id="settings" aria-expanded="false" aria-controls="options" aria-label="生成参数" title="生成参数">
+              <svg viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg><span>参数</span>
+            </button>
+            <button type="button" class="tool" id="tools" aria-label="工具箱" title="工具箱" hidden><svg><use href="#grid"/></svg><span>工具</span></button>
           </div>
-          <button type="submit" id="submit" class="submit" disabled>发送</button>
-          <button type="button" id="reset-chat" class="copy" hidden>新对话</button>
+          <div class="panel" id="options" hidden>
+            <div class="row"><h2>生成参数</h2><button type="button" class="icon" id="hide-settings" aria-label="关闭参数"><svg><use href="#x"/></svg></button></div>
+            <div class="control"><label class="row">最大输出 token<input id="length" type="number" min="1" max="512" step="1" value="128" required></label></div>
+            <div class="control" id="sampling"><label class="row" for="temperature">采样温度<output id="temperature-display" for="temperature">0.0</output></label>
+              <input id="temperature" type="range" min="0" max="2" step="0.1" value="0"></div>
+            <span id="tools-note" hidden>Agent 使用贪心解码。<br><span id="mcp-note"></span></span>
+            <label id="identity-option" hidden><input type="checkbox" id="use-identity" checked>使用 Atman 身份提示（切换后开始新对话）</label>
+          </div>
+          <button type="submit" id="submit" title="发送（Enter）" disabled>发送</button>
         </fieldset>
-        <button type="button" class="copy" id="stop" hidden>停止生成</button>
-        <span id="feedback" role="status" aria-live="polite"></span>
-      </form>
-      <section class="result" aria-labelledby="result-title">
-        <div class="result-head">
-          <h2 id="result-title">对话记录</h2>
-          <button id="copy" type="button" class="copy" hidden>复制</button>
-        </div>
-        <div class="sheet" id="sheet" tabindex="0" role="region" aria-labelledby="result-title" aria-busy="false">
-          <p id="placeholder">生成的文本将在这里显示。</p>
-          <div id="transcript"></div>
-          <p id="completion" class="reading" hidden></p>
-        </div>
-        <p id="runtime" hidden></p>
-      </section>
-    </div>
+        <button type="button" id="stop" title="停止生成" hidden>停止生成</button>
+      </div>
+      <div class="status"><progress id="load-progress" aria-label="权重读取进度" hidden></progress><span id="load-details" role="status"></span>
+        <button type="button" id="retry-model" hidden>重新加载</button><span id="feedback" role="status"></span></div>
+      <div class="examples" aria-label="示例">
+        <button type="button" class="example"><svg><use href="#book"/></svg><span></span></button>
+        <button type="button" class="example"><svg><use href="#edit"/></svg><span></span></button>
+        <button type="button" class="example"><svg><use href="#extract"/></svg><span></span></button>
+        <button type="button" class="example"><svg><use href="#bulb"/></svg><span></span></button>
+      </div>
+    </form>
   </main>
+  <footer>Atman 的回答可能有误，请核实重要信息。</footer>
+  <dialog id="toolbox" aria-labelledby="tools-title">
+    <div class="row"><h2 id="tools-title">Agent 工具箱</h2><button class="icon" id="close-tools" aria-label="关闭工具箱"><svg><use href="#x"/></svg></button></div>
+    <input id="filter" type="search" aria-label="搜索工具" placeholder="搜索工具或命令…" autofocus>
+    <div id="agent-actions"></div><p id="no-tools" hidden>没有匹配的工具</p>
+  </dialog>
+  <dialog id="access" aria-labelledby="access-title">
+    <form method="dialog" autocomplete="off">
+      <h2 id="access-title">连接 Agent</h2>
+      <p>请输入服务器 <strong id="server-name"></strong> 的访问令牌。令牌只在当前页面中使用。</p>
+      <input type="password" id="access-token" aria-label="访问令牌" placeholder="输入服务端配置的访问令牌" autocomplete="off" required autofocus>
+      <div class="row"><button type="button" id="cancel-access">取消</button><button type="submit" value="connect">连接</button></div>
+    </form>
+  </dialog>
   <script type="module">
     class AtmanTokenizer {
       constructor(config) {
@@ -308,11 +417,112 @@
     }
 
     const el = id => document.getElementById(id);
+    // 一幅固定构图的水墨小景。按主题绘制一次，不依赖网络图片或动画循环。
+    function paintLandscape(dark) {
+      const canvas = el('landscape');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, 750, 210);
+      let seed = 27;
+      const random = () => ((seed = seed * 16807 % 2147483647) / 2147483647);
+      const ink = dark ? '#a3dbcf' : '#185751';
+      const line = (x,y,w,h) => ctx.fillRect(x,y,w,h);
+      const disc = (x,y,r) => { ctx.beginPath(); ctx.arc(x,y,r,0,2*Math.PI); ctx.fill(); };
+      const fade = (x1,y1,x2,y2,colors) => {
+        const gradient = ctx.createLinearGradient(x1,y1,x2,y2);
+        colors.forEach(([at,color]) => gradient.addColorStop(at,color));
+        return gradient;
+      };
+      ctx.fillStyle = fade(0,20,0,96,[[0,dark?'#ffd399':'#ee875e'],[1,'#f5b27e33']]);
+      disc(442,56,28);
+      // 多尺度中点细分形成山脊，远峰保留雾气，近岸增加细树和倒影。
+      function ridge(points, depth, base, rough, trees=0) {
+        const path = [];
+        function segment(x,y,X,Y) {
+          if (X-x <= .8) { path.push([x,y]); return; }
+          const mid = (x+X)/2;
+          const height = (y+Y)/2 + (random()-.5)*Math.pow(X-x,.72)*rough;
+          segment(x,y,mid,height); segment(mid,height,X,Y);
+        }
+        for (let i=2;i<points.length;i+=2) segment(...points.slice(i-2,i+2));
+        const color = dark ? ['#355652','#3c6865','#4e8279','#548d82','#75b2a2'][depth] :
+                             ['#c0d9d1','#91bab1','#649890','#397d75','#15564e'][depth];
+        const top = Math.min(...path.map(p=>p[1]));
+        ctx.fillStyle = fade(0,top,0,base,[[0,color],[.65,color+'aa'],[1,color+(trees?'8c':'00')]]);
+        ctx.beginPath();ctx.moveTo(points[0],base);
+        for (const [x,y] of path) ctx.lineTo(x,y);
+        ctx.lineTo(points.at(-2),base);ctx.fill();
+        ctx.fillStyle = color;
+        for (const [x,y] of path) {
+          ctx.globalAlpha = .05+random()*.14;
+          line(x,y,.65,random()*(base-y)*.72);
+          if (trees && random()<.23 && base-y>4) {
+            const h = (random()**2+.12)*trees;
+            ctx.globalAlpha = .4+random()*.6;
+            line(x,y-h,.6,h+2);
+            for (let a=1;a<h*.93;a+=.55) {
+              const w = (.04+random()*.16)*a;
+              line(x-w,y-h+a,2*w,.9);
+            }
+          }
+          if (trees && random()<.26) {
+            ctx.globalAlpha = random()*.12;
+            line(x+random()*10,base+random()*(base-y)*.7,random()*20,.8);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+      ridge([60,128,163,60,213,74,250,57,283,71,335,37,350,46,374,34,423,79,463,64,496,71,538,49,648,127],0,131,1.05);
+      ridge([85,130,175,89,231,72,273,93,298,87,332,95,355,72,430,105,509,66,564,84,637,137],1,142,.96);
+      ridge([306,142,394,116,428,123,520,80,568,54,593,74,636,89,711,145],2,152,.88);
+      ridge([22,145,90,102,125,78,149,85,203,40,218,53,235,49,269,86,309,101,350,124,401,145],2,154,1.12);
+      ridge([7,149,68,127,119,104,146,112,175,93,204,100,244,125,278,131,315,149],3,155,.8,6);
+      ridge([410,153,468,134,520,131,578,100,607,109,649,93,753,145],3,157,.85,8);
+      ridge([0,163,87,133,128,129,170,150,220,157,267,164],4,165,.55,18);
+      ridge([505,166,572,154,598,139,636,135,667,123,750,154],4,167,.6,19);
+      ctx.fillStyle = ink;
+      for (let i=0;i<680;i++) {
+        const x=50+random()*625, y=150+random()*52;
+        ctx.globalAlpha=random()*.17*(202-y)/52;
+        line(x,y,random()*48,.45+random()*.65);
+      }
+      ctx.globalAlpha = .92;
+      ctx.fill(new Path2D('M346 164 Q364 167 389 163 L383 169 Q368 171 352 168Z M358 164Q362 151 374 164Z'));
+      disc(379,153,1.9); line(378,154,2,10);
+      ctx.strokeStyle=ink; ctx.lineWidth=1.15;
+      ctx.stroke(new Path2D('M377 157l6 3 10 14m-38-2h28m-26 3h11'));
+      for (const [x,y,k] of [[280,40,.88],[298,29,1],[311,36,.6],[319,20,.54],[331,24,.36]]) {
+        ctx.save();ctx.translate(x,y);ctx.scale(k,k);
+        ctx.fill(new Path2D('M-9-3Q-4-4 0 0Q4-6 10-5Q5-4 0 2Q-4-2-9-3'));ctx.restore();
+      }
+      ctx.globalAlpha=1;
+      ctx.globalCompositeOperation='destination-in';
+      ctx.fillStyle=fade(0,0,750,0,[[0,'transparent'],[.23,'black'],[.77,'black'],[1,'transparent']]);
+      line(0,0,750,210);
+      ctx.globalCompositeOperation='source-over';
+    }
+    function theme(mode) {
+      document.documentElement.dataset.theme = mode;
+      paintLandscape(mode === 'dark');
+    }
+    let initialTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    try { initialTheme = localStorage.getItem('atman.theme') || initialTheme; } catch { /* 禁用存储时使用系统主题。 */ }
+    theme(initialTheme);
+    el('theme').onclick = () => {
+      const mode = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      theme(mode);
+      try { localStorage.setItem('atman.theme', mode); } catch { /* 仅用于本页。 */ }
+    };
     const form = el('compose');
     const modelSelect = el('model-select');
     const agentToggle = el('agent');
-    const agentSize = el('agent-size');
-    let api = null, agentSession = null, agentRequest = null;
+    const agentModel = el('agent-size');
+    const modelButton = el('model-label');
+    const modelMenu = el('model-menu');
+    const currentSelect = () => agentToggle.checked ? agentModel : modelSelect;
+    const modelSize = value => value.split('-').at(-1).toUpperCase();
+    let api = null, agentSession = null, agentRequest = null, agentAuth = {};
     let memoryKey = null;
     const modelInfo = el('model-info');
     const modelInfoButton = el('model-info-button');
@@ -330,26 +540,87 @@
     let historyIds = [];
     let lastQuestion = '';
     const systemPrompt = '你叫 Atman，是小型中文语言模型。你只处理文本，能问答、改写和提取信息。';
-    const chatMode = () => agentToggle.checked || config != null && (config.stage ?? 'pretrain') !== 'pretrain';
+    const useIdentity = el('use-identity');
+    useIdentity.checked = new URLSearchParams(location.search).get('eval') !== '1';
+    el('identity-option').title = systemPrompt;
+    const chatMode = () => agentToggle.checked || !config || (config.stage ?? 'pretrain') !== 'pretrain';
     const submitLabel = () => chatMode() ? '发送' : '生成续写';
     const examples = {
       agent: [
-        ['四则运算', '请用计算器算 (35+7)÷6'],
-        ['日期时间', '现在北京时间几点？'],
-        ['单位换算', '2.5 公里等于多少米？']
+        ['四则运算', '请用计算器算 (35+7)÷6'], ['分步计算', '/plan 12*3 | 上一步+4'],
+        ['单位换算', '2.5 公里等于多少米？'], ['日期时间', '现在北京时间几点？']
       ],
       chat: [
-        ['概念解释', '请用一句话解释什么是人工智能。'],
-        ['号码提取', '寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。'],
-        ['多轮记忆', '我的取件码是 4832，请先记住。']
+        ['解释概念', '请用一句话解释什么是人工智能。'],
+        ['帮我写作', '请写一段关于春日山间清晨的短文。'],
+        ['提取信息', '寄存票标『柜号0328，凭条序号7916』。只写四位柜号，保留前导零。'],
+        ['创意灵感', '帮我给一家开在山脚下的书店取三个名字。']
       ],
       base: [
         ['概念解释', '人工智能是一种'],
         ['故事开头', '夜里，最后一班火车停在了小镇的站台上。'],
-        ['日常经验', '学习一门新知识时，']
+        ['日常经验', '学习一门新知识时，'], ['自然风光', '远山在晨雾中若隐若现，']
       ]
     };
     let customTemperature = false;
+    const workspace = el('workspace');
+    const resizePrompt = () => {
+      promptBox.style.height = 'auto';
+      promptBox.classList.toggle('expanded', promptBox.scrollHeight > 100);
+      promptBox.style.height = promptBox.scrollHeight + 2 + 'px';
+    };
+    function fillPrompt(text) {
+      promptBox.value = text;
+      promptBox.setCustomValidity('');
+      resizePrompt();
+      promptBox.focus();
+      promptBox.setSelectionRange(text.length, text.length);
+    }
+    function showSettings(open) {
+      if (open) { closeModels(); fitPanels(); }
+      el('options').hidden = !open;
+      el('settings').setAttribute('aria-expanded', String(open));
+      if (open) setModelInfoOpen(false);
+    }
+    function fitPanels() {
+      form.style.setProperty('--room', Math.max(100, el('model-label').getBoundingClientRect().top - 24) + 'px');
+    }
+    el('settings').onclick = () => showSettings(el('options').hidden);
+    el('hide-settings').onclick = () => { showSettings(false); el('settings').focus(); };
+    el('length').oninvalid = () => showSettings(true);
+    el('modes').addEventListener('click', event => {
+      if (event.target.closest('span') && !agentToggle.disabled &&
+          !!event.target.closest('.remote') !== agentToggle.checked) agentToggle.click();
+    });
+    const toolbox = el('toolbox');
+    function filterTools() {
+      const term = el('filter').value.toLowerCase().trim();
+      let matches = 0;
+      for (const button of el('agent-actions').querySelectorAll('button')) {
+        button.hidden = !(button.textContent + button.title).toLowerCase().includes(term);
+        if (!button.hidden) matches++;
+      }
+      for (const heading of el('agent-actions').querySelectorAll('h3')) {
+        let sibling = heading.nextElementSibling;
+        while (sibling && sibling.hidden && sibling.matches('button')) sibling = sibling.nextElementSibling;
+        heading.hidden = !sibling?.matches('button');
+      }
+      el('no-tools').hidden = matches > 0;
+    }
+    el('filter').oninput = filterTools;
+    el('tools').onclick = () => {
+      showSettings(false);
+      el('filter').value = '';
+      filterTools();
+      toolbox.showModal();
+    };
+    el('close-tools').onclick = () => toolbox.close();
+    toolbox.addEventListener('click', event => {
+      if (event.target === toolbox) {
+        const r = toolbox.getBoundingClientRect();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) toolbox.close();
+      }
+    });
 
     function feedbackText(message, isError = false) {
       feedback.classList.toggle('error', isError);
@@ -360,8 +631,8 @@
       output.textContent = '';
       sheet.scrollTop = 0;
       el('copy').hidden = el('runtime').hidden = output.hidden = true;
-      placeholder.textContent = chatMode() ? '回答将在这里显示。' : '生成的文本将在这里显示。';
-      placeholder.hidden = false;
+      placeholder.hidden = true;
+      workspace.classList.remove('started');
     }
 
     function resetConversation() {
@@ -372,19 +643,22 @@
       historyIds = [];
       lastQuestion = '';
       transcript.replaceChildren();
-      el('reset-chat').hidden = true;
       clearOutput();
+      resizePrompt();
       feedbackText('');
     }
 
     function updateMode() {
       const chat = chatMode();
+      el('identity-option').hidden = !chat || agentToggle.checked;
       document.querySelector('label[for="prompt"]').textContent = chat ? '你的问题' : '文本开头';
-      promptBox.placeholder = chat ? '输入问题…' : '在这里输入一句话或一段文字…';
+      promptBox.placeholder = agentToggle.checked ? '描述任务，或从工具箱选择工具…' : chat ? '输入消息，和 Atman 聊聊…' : '输入一段文字，让 Atman 接着写…';
+      el('greeting').textContent = agentToggle.checked ? '今天想完成什么任务？' : chat ? '今天想聊点什么？' : '故事，从哪里开始？';
+      syncModelButton();
       el('result-title').textContent = chat ? '对话记录' : '续写结果';
       el('submit').textContent = submitLabel();
       document.querySelectorAll('.example').forEach((button, i) => {
-        [button.textContent, button.dataset.prompt] = examples[agentToggle.checked ? 'agent' : chat ? 'chat' : 'base'][i];
+        [button.querySelector('span').textContent, button.dataset.prompt] = examples[agentToggle.checked ? 'agent' : chat ? 'chat' : 'base'][i];
       });
       if (!customTemperature) {
         el('temperature').value = chat ? '0' : '0.8';
@@ -392,11 +666,25 @@
       }
     }
 
-    function chatLine(text, speaker = false) {
+    function chatLine(text, role = 'reading') {
       const line = document.createElement('p');
-      line.className = speaker ? 'speaker' : 'reading';
+      line.className = role;
       line.textContent = text;
       transcript.append(line);
+    }
+
+    function beginTurn(question) {
+      workspace.classList.add('started');
+      if (output.textContent) chatLine(output.textContent);
+      output.hidden = true;
+      output.textContent = '';
+      chatLine(question, 'question');
+      const speaker = document.createElement('div');
+      speaker.className = 'speaker';
+      speaker.append(document.querySelector('.brand svg').cloneNode(true), 'Atman');
+      transcript.append(speaker);
+      placeholder.hidden = false;
+      sheet.scrollTop = sheet.scrollHeight;
     }
 
     function modelFile(size, file) {
@@ -410,10 +698,11 @@
       M: {parameters: 91245312, layers: 12, hiddenSize: 768, heads: 12}
     };
     const modelDescriptions = {
+      distill: '以强化学习模型为起点，用日常对话和教师模型的工具调用示例进行蒸馏。本地模式只生成文本，不执行工具。',
       pretrain: '根据输入的开头续写文本。适合补全段落、延续故事或观察基座模型的生成表现。',
       sft: '经过通用指令微调，可用于问答和多轮对话。',
       targeted_sft: '在同一次指令微调中使用通用与专项数据，可用于问答、字段提取和多轮对话。',
-      rl: '从指令微调权重继续训练，使用可复算的数学答案奖励答对并主动结束的回复。'
+      rl: '在指令微调基础上进行多任务强化学习，涵盖数字比较、阅读理解、信息提取和 JSON 输出等。只有回答正确且主动结束才获得奖励。'
     };
     const retryButton = el('retry-model');
     const submitButton = el('submit');
@@ -423,13 +712,98 @@
     const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
     const modelNumber = new Intl.NumberFormat('zh-CN');
 
+    // 菜单只呈现当前模式已发现的选项，仍通过原有 change 事件切换模型。
+    function syncModelButton() {
+      const select = currentSelect();
+      modelButton.disabled = select.disabled;
+      el('model-name').textContent = select.selectedOptions[0]?.label || '选择模型';
+    }
+
+    function closeModels(restoreFocus = false) {
+      if (modelMenu.hidden) return;
+      modelMenu.hidden = true;
+      modelButton.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) modelButton.focus({preventScroll: true});
+    }
+
+    function openModels(fromEnd = false) {
+      const select = currentSelect();
+      if (modelButton.matches(':disabled') || select.disabled) return;
+      showSettings(false);
+      setModelInfoOpen(false);
+      fitPanels();
+      modelMenu.replaceChildren();
+      let group;
+      for (const option of select.options) {
+        if (!option.value || option.disabled) continue;
+        const title = option.closest('optgroup')?.label || 'Agent · 服务端';
+        if (group?.getAttribute('aria-label') !== title) {
+          group = document.createElement('div');
+          group.setAttribute('role', 'group');
+          group.setAttribute('aria-label', title);
+          const heading = document.createElement('div');
+          heading.className = 'model-group';
+          heading.textContent = title;
+          group.append(heading);
+          modelMenu.append(group);
+        }
+        const size = modelSize(option.value);
+        const item = el('model-choice').content.firstElementChild.cloneNode(true);
+        item.setAttribute('aria-selected', String(option.selected));
+        item.setAttribute('aria-label', option.label);
+        item.querySelector('.layers').classList.toggle('small', size === 'S');
+        item.querySelector('span').textContent = `Atman ${size}`;
+        item.querySelector('small').textContent = (modelSpecs[size].parameters / 1e6).toFixed(1) + 'M 参数';
+        item.onclick = () => {
+          closeModels(true);
+          if (option.selected || select.disabled) return;
+          select.value = option.value;
+          select.dispatchEvent(new Event('change', {bubbles: true}));
+        };
+        group.append(item);
+      }
+      const choices = modelMenu.querySelectorAll('[role=option]');
+      if (!choices.length) return;
+      modelButton.setAttribute('aria-expanded', 'true');
+      modelMenu.hidden = false;
+      modelMenu.scrollTop = 0;
+      const initial = modelMenu.querySelector('[aria-selected=true]') || choices[fromEnd ? choices.length - 1 : 0];
+      initial.focus({preventScroll: true});
+      initial.scrollIntoView({block: 'nearest'});
+    }
+
+    modelButton.onclick = () => modelMenu.hidden ? openModels() : closeModels(true);
+    modelButton.onkeydown = event => {
+      if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      openModels(event.key === 'ArrowUp');
+    };
+    modelMenu.onkeydown = event => {
+      const items = [...modelMenu.querySelectorAll('[role=option]')];
+      const index = items.indexOf(event.target);
+      if (index < 0) return;
+      const target = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1}[event.key];
+      if (typeof target === 'number') {
+        event.preventDefault();
+        items[target]?.focus();
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.target.click();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeModels(true);
+      } else if (event.key === 'Tab') closeModels(true);
+    };
+
     function setModelInfoOpen(open) {
+      if (open && !modelMenu.hidden) return;
+      if (open) { showSettings(false); fitPanels(); }
       modelInfoPanel.hidden = !open;
       modelInfoButton.setAttribute('aria-expanded', String(open));
     }
 
     function updateModelInfo() {
-      const name = (agentToggle.checked ? agentSize : modelSelect).selectedOptions[0].textContent.trim();
+      const name = currentSelect().selectedOptions[0].textContent.trim();
       const spec = modelSpecs[config.model];
       const fields = [
         ['参数量', modelNumber.format(spec.parameters)],
@@ -443,7 +817,10 @@
       }
       el('model-info-title').textContent = name;
       el('model-info-description').textContent = agentToggle.checked
-        ? '使用 Python 服务。工具由规则选择，普通问题由所选模型回答。'
+        ? config.stage === 'distill'
+          ? '在服务器上运行。普通对话、知识库问答和自主选工具均使用所选蒸馏模型。'
+          : '在服务器上运行。普通对话与知识库问答使用强化学习模型。' +
+            (config.distilledTools ? '自主选工具使用同规格的蒸馏模型。' : '自主选工具使用同一模型。')
         : modelDescriptions[config.stage ?? 'pretrain'];
       const specs = el('model-info-specs');
       specs.replaceChildren();
@@ -467,7 +844,7 @@
           if (!response.ok) return;
           const info = await response.json();
           const stage = option.dataset.stage;
-          const size = option.value.split('-').at(-1).toUpperCase();
+          const size = modelSize(option.value);
           if ((info.stage ?? 'pretrain') === stage && info.model === size &&
               Number.isSafeInteger(info.step) && info.step > 0 &&
               Number.isSafeInteger(info.context_length) && info.context_length > 0) {
@@ -488,6 +865,8 @@
       }
       modelSelect.value = '';
       modelSelect.disabled = false;
+      syncModelButton();
+      submitButton.disabled = false;
     }
 
     function selectModel() {
@@ -570,6 +949,7 @@
         return;
       }
       agentToggle.disabled = modelSelect.disabled = submitButton.disabled = true;
+      syncModelButton();
       submitButton.textContent = '加载中…';
       progress.removeAttribute('value');
       progress.hidden = false;
@@ -616,6 +996,7 @@
       } finally {
         progress.hidden = true;
         agentToggle.disabled = modelSelect.disabled = false;
+        syncModelButton();
         submitButton.disabled = !activeModel;
         submitButton.textContent = submitLabel();
       }
@@ -623,21 +1004,35 @@
 
     async function postAgent(action, data) {
       const response = await fetch(api + '/' + action, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
-        signal: AbortSignal.timeout(120000)
+        method: 'POST', headers: {'Content-Type': 'application/json', ...agentAuth}, body: JSON.stringify(data),
+        signal: AbortSignal.timeout(120000), redirect: 'error'
       });
       const result = await response.json();
       if (!response.ok) {
+        if (response.status === 401) {
+          agentAuth = {};
+          retryButton.hidden = false;
+          submitButton.disabled = true;
+        }
         if (response.status === 410) resetConversation();
         throw new Error(result.error || '服务请求失败。');
       }
       return result;
     }
 
+    function canUseTools(info) {
+      return info.distilled_tools ? info.tool_models?.[config.model.toLowerCase()] : info.models[agentModel.value];
+    }
+
     function configureAgent(info) {
       const tools = Array.isArray(info.tools) ? info.tools : [];
       const actions = el('agent-actions');
       actions.replaceChildren();
+      const group = title => {
+        const heading = document.createElement('h3');
+        heading.textContent = title;
+        actions.append(heading);
+      };
       const add = (title, prompt) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -645,18 +1040,25 @@
         button.textContent = title;
         button.title = prompt;
         button.onclick = () => {
-          promptBox.value = prompt;
-          promptBox.setCustomValidity('');
-          promptBox.focus();
+          toolbox.close();
+          fillPrompt(prompt);
         };
         actions.append(button);
       };
+      group('资料与检索');
+      if (info.knowledge) add('知识库', '/rag 词表有多少项');
       if (tools.includes('mcp.search.search_web')) add('联网搜索', '/search PyTorch');
       if (tools.includes('mcp.web.fetch')) add('读取网页', '/fetch https://example.com/');
       if (tools.includes('mcp.files.list_files')) add('文档目录', '/files');
-      if (info.knowledge) add('知识库', '/rag 词表有多少项');
+      if (tools.includes('mcp.files.read_file')) add('单文件问答', '/rag /read pretraining.md | 词表有多少项？');
+      if (tools.some(name => name.startsWith('mcp.')) || info.approval_tools?.length) add('已授权工具', '/mcp');
+      group('待办清单');
+      if (tools.includes('mcp.todo.list_tasks')) add('查看待办', '/mcp todo.list_tasks');
+      if (info.approval_tools?.includes('mcp.todo.add_task')) add('新增待办', '/mcp todo.add_task {"title":"检查资料"}');
+      if (info.approval_tools?.includes('mcp.todo.complete_task')) add('完成待办', '/mcp todo.complete_task {"task_id":1}');
+      group('任务与协作');
       if (info.planning) add('多步任务', '/plan 12*3 | 上一步+4');
-      if (info.autonomy && info.models[agentSize.value]) add('自主选工具', '/auto 三盒各有十二支笔，一共有几支？');
+      if (info.autonomy && canUseTools(info)) add(info.distilled_tools ? '工具模型' : '自主选工具', '/auto 19+27');
       if (info.team) add('协作与复核', '/team 12*3 | 上一步米换算成厘米');
       if (info.tasks) {
         add('分步执行', '/pause 12*3 | 上一步+4');
@@ -676,13 +1078,18 @@
           }
           memoryKey = value;
           if (info.memory) {
+            group('记忆与偏好');
             add('记住', '/remember ');
             add('查看记忆', '/memory');
+            add('修改记忆', '/edit 1 ');
             add('删除记忆', '/forget ');
+            add('偏好设置', '/prefer 风格=简洁');
+            add('查看偏好', '/preferences');
+            add('删除偏好', '/unprefer 风格');
           }
         } catch { feedbackText('浏览器存储不可用，任务只能在当前会话继续。', true); }
       }
-      actions.hidden = !actions.childElementCount;
+      el('tools').hidden = !actions.querySelector('button');
       const hints = [];
       if (tools.includes('mcp.files.list_files')) hints.push('/read 文件名');
       if (tools.includes('mcp.web.fetch')) hints.push('/fetch 网址');
@@ -691,11 +1098,31 @@
         (tools.some(name => name.startsWith('mcp.')) ? '输入 /mcp 查看已授权工具' : '普通对话使用贪心解码');
     }
 
+    function requestAccess(url) {
+      const dialog = el('access');
+      const input = el('access-token');
+      el('server-name').textContent = new URL(url).host;
+      dialog.returnValue = '';
+      el('cancel-access').onclick = () => dialog.close('cancel');
+      return new Promise(resolve => {
+        dialog.onclose = () => {
+          const value = dialog.returnValue === 'connect' ? input.value.trim() : '';
+          input.value = '';
+          resolve(value);
+        };
+        dialog.showModal();
+      });
+    }
+
     async function connectAgent() {
-      submitButton.disabled = retryButton.hidden = agentSize.disabled = agentToggle.disabled = true;
+      el('tools').hidden = true;
+      submitButton.disabled = retryButton.hidden = agentModel.disabled = agentToggle.disabled = true;
+      syncModelButton();
       details.textContent = '正在连接 Agent…';
       el('mcp-note').textContent = '';
+      const previousApi = api, previousAuth = agentAuth;
       api = null;
+      agentAuth = {};
       try {
         // 远程打开 serve . 时，Agent 和页面在同一台服务器上。
         const sameOrigin = new URL('/api/agent', location.href);
@@ -705,15 +1132,47 @@
           ? [standalone.href, sameOrigin.href] : [sameOrigin.href, standalone.href]);
         for (const url of urls) {
           try {
-            const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(3000)});
+            let auth = url === previousApi ? previousAuth : {};
+            let response = await fetch(url, {headers: auth, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3000)});
+            if (response.status === 401) {
+              // 仅在同一接口切换模型时复用，不落盘，也不转发到候选端口。
+              const token = await requestAccess(url);
+              if (!token) {
+                details.textContent = '已取消连接 Agent。';
+                retryButton.hidden = false;
+                return;
+              }
+              auth = {Authorization: 'Bearer ' + token};
+              response = await fetch(url, {headers: auth, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3000)});
+              if (response.status === 401) {
+                details.textContent = '访问令牌无效，请重试。';
+                retryButton.hidden = false;
+                return;
+              }
+            }
             if (!response.ok) continue;
             const info = await response.json();
             if (info.service !== 'atman' || !info.models) continue;
             api = url;
+            agentAuth = auth;
+            // Agent 直接读取服务器上的 best.pt，不依赖浏览器是否导出了同名 ONNX。
+            for (const option of agentModel.options) {
+              if (option.dataset.stage === 'distill') option.disabled = !info.models[option.value];
+            }
+            config.context_length = info.context_length?.[agentModel.value] || config.context_length;
+            config.distilledTools = info.distilled_tools;
+            updateModelInfo();
+            if (config.stage === 'distill' && !info.models[agentModel.value]) {
+              details.textContent = '蒸馏权重或分词器不可用，请重试或选择其他模型。';
+              retryButton.hidden = false;
+              return;
+            }
             configureAgent(info);
-            details.textContent = info.models[agentSize.value]
-              ? 'Agent 已连接 · 首次对话或自主选工具时加载模型'
-              : '工具可用 · 当前规格缺少对话权重或分词器';
+            if (!info.models[agentModel.value]) details.textContent = '工具可用 · 当前规格缺少对话权重或分词器';
+            else if (config.stage === 'distill') details.textContent = 'Agent 已连接 · 对话与工具共用蒸馏模型';
+            else if (info.distilled_tools) details.textContent = canUseTools(info)
+              ? 'Agent 已连接 · 对话与工具分别加载' : 'Agent 已连接 · 工具模型尚未就绪';
+            else details.textContent = 'Agent 已连接 · 首次对话或自主选工具时加载模型';
             submitButton.disabled = false;
             return;
           } catch { /* 尝试同一主机上的另一个端口。 */ }
@@ -721,17 +1180,19 @@
         details.textContent = '未连接 Agent，请检查服务监听地址 ' + standalone.host + ' 和页面端口设置。';
         retryButton.hidden = false;
       } finally {
-        agentSize.disabled = agentToggle.disabled = false;
+        agentModel.disabled = agentToggle.disabled = false;
+        syncModelButton();
       }
     }
 
     function switchMode() {
       const enabled = agentToggle.checked;
-      el('agent-actions').hidden = true;
+      closeModels();
+      el('tools').hidden = true;
+      showSettings(false);
       resetConversation();
-      modelSelect.hidden = el('sampling').hidden = enabled;
-      agentSize.hidden = el('tools-note').hidden = !enabled;
-      el('model-label').htmlFor = enabled ? 'agent-size' : 'model-select';
+      el('sampling').hidden = enabled;
+      el('tools-note').hidden = !enabled;
       el('length').max = enabled ? '448' : '512';
       if (enabled && Number(el('length').value) > 448) el('length').value = 448;
       retryButton.hidden = modelInfo.hidden = true;
@@ -739,22 +1200,24 @@
       submitButton.disabled = true;
       details.textContent = '';
       if (enabled) {
-        config = {model: agentSize.value.toUpperCase(), stage: 'rl', context_length: 512, vocab_size: 8192};
+        config = {model: modelSize(agentModel.value), stage: agentModel.selectedOptions[0].dataset.stage,
+                  context_length: 1024, vocab_size: 8192};
         updateMode();
-        updateModelInfo();
         return connectAgent();
       }
       api = null;
+      agentAuth = {};
       config = available.get(modelSelect.value);
       modelSelect.disabled = !available.size;
       if (config) return selectModel();
       updateMode();
       clearOutput();
+      submitButton.disabled = !available.size;
       details.textContent = available.size ? '请选择模型。' : '未找到已导出的浏览器模型。';
     }
 
     agentToggle.addEventListener('change', switchMode);
-    agentSize.addEventListener('change', switchMode);
+    agentModel.addEventListener('change', switchMode);
     retryButton.addEventListener('click', () => agentToggle.checked ? connectAgent() : loadSelectedModel());
 
     function showCall(call, index = null) {
@@ -766,7 +1229,9 @@
         'mcp.web.fetch': 'MCP · 读取网页', 'mcp.search.search_web': '联网搜索',
         knowledge: '知识库检索', extract: '提取摘要'};
       const roles = {math: '计算', units: '换算', clock: '日期时间'};
-      const suffix = roles[call.role] ? ' · 已复核' : call.source === 'model' ? ' · 模型选择' : '';
+      const suffix = roles[call.role] ? ' · 已复核' : call.source === 'model' ? ' · 模型选择' :
+        call.source === 'replan' ? ' · 重新规划' : call.source === 'approved' ? ' · 已确认' :
+        call.source === 'rule' ? ' · 明确步骤' : '';
       title.textContent = (index === null ? '已调用 · ' : '第 ' + (index + 1) + ' 步 · ') + (names[call.tool] || call.tool) + suffix;
       const body = document.createElement('pre');
       body.textContent = JSON.stringify(call, null, 2);
@@ -774,23 +1239,58 @@
       transcript.append(record);
     }
 
+    function showApproval(ticket) {
+      const panel = document.createElement('div');
+      panel.id = 'approval';
+      panel.className = 'tool-record';
+      const preview = document.createElement('pre');
+      preview.textContent = ticket.tool + '\n' + JSON.stringify(ticket.arguments, null, 2);
+      panel.append(preview);
+      const session = agentSession;
+      for (const [label, command] of [['确认执行', '/approve'], ['拒绝', '/deny']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'copy';
+        button.textContent = label;
+        button.onclick = () => {
+          if (generationInProgress || !agentToggle.checked || agentSession !== session) return;
+          promptBox.value = command + ' ' + ticket.id;
+          promptBox.setCustomValidity('');
+          form.requestSubmit();
+        };
+        panel.append(button);
+      }
+      transcript.append(panel);
+      setTimeout(() => { if (panel.isConnected) panel.textContent = '审批已过期。'; }, ticket.ttl * 1000);
+    }
+
     async function askAgent() {
       const question = promptBox.value;
+      el('approval')?.remove();
+      beginTurn(/^\/(approve|deny)\s/.test(question) ? question.split(/\s/)[0] : question);
+      promptBox.value = '';
+      resizePrompt();
       const started = performance.now();
       agentRequest = Array.from(crypto.getRandomValues(new Uint8Array(16)),
                                 n => n.toString(16).padStart(2, '0')).join('');
       el('stop').hidden = false;
       feedbackText('正在处理…');
       try {
-        const reply = await postAgent('chat', {id: agentRequest, model: agentSize.value, prompt: question,
+        const reply = await postAgent('chat', {id: agentRequest, model: agentModel.value, prompt: question,
           session: agentSession, memory_key: memoryKey, max_new_tokens: Number(el('length').value)});
         agentSession = reply.session;
         if (reply.route === 'chat') details.textContent = 'Agent 已连接';
-        if (output.textContent) chatLine(output.textContent);
-        chatLine('你', true);
-        chatLine(question);
-        chatLine('助手', true);
         if (reply.tool_call) showCall(reply.tool_call);
+        if (reply.retrieval) {
+          const record = document.createElement('details');
+          record.className = 'tool-record';
+          const title = document.createElement('summary');
+          title.textContent = `混合检索 · ${reply.retrieval.mode} · ${reply.retrieval.candidates} 段候选`;
+          const body = document.createElement('pre');
+          body.textContent = JSON.stringify(reply.retrieval.hits, null, 2);
+          record.append(title, body);
+          transcript.append(record);
+        }
         if (reply.steps) reply.steps.forEach(showCall);
         if (reply.events?.length) {
           const record = document.createElement('details');
@@ -803,15 +1303,19 @@
           transcript.append(record);
         }
         placeholder.hidden = true;
-        output.textContent = reply.answer || '（无回复）';
-        el('reset-chat').hidden = output.hidden = el('copy').hidden = el('runtime').hidden = false;
+        if (reply.status === 'confirmation' && reply.approval) {
+          showApproval(reply.approval);
+          output.textContent = '尚未执行。请先核对工具和参数，在 120 秒内确认或拒绝，发送其他消息将取消。';
+        } else output.textContent = reply.answer || '（无回复）';
+        output.hidden = el('copy').hidden = el('runtime').hidden = false;
         el('runtime').textContent = seconds(performance.now() - started);
-        if (reply.steps || ['mcp', 'rag', 'memory'].includes(reply.route)) output.scrollIntoView({block: 'start'});
-        else sheet.scrollTop = sheet.scrollHeight;
-        if (reply.status !== 'error') promptBox.value = reply.task_id ? '/resume ' + reply.task_id : '';
+        const anchor = el('approval') || output;
+        sheet.scrollTop = Math.min(sheet.scrollHeight, sheet.scrollTop + anchor.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 40);
+        promptBox.value = reply.status === 'error' ? question : reply.task_id ? '/resume ' + reply.task_id : '';
         feedbackText(({paused: '任务已保存，发送输入框中的命令即可继续。', truncated: '已达到本轮生成上限。', clarify: '请补充信息。', error: '请检查输入。'})[reply.status] || '',
                      reply.status === 'error');
       } catch (error) {
+        if (!/^\/(approve|deny)\s/.test(question)) promptBox.value = question;
         if (error.name === 'TypeError' || error.name === 'TimeoutError') {
           retryButton.hidden = false;
           submitButton.disabled = true;
@@ -839,8 +1343,7 @@
       return ranked[ranked.length - 1];
     }
 
-    async function predict(ids, temperature, historyLimit) {
-      const windowIds = [...activeModel.systemIds, ...ids.slice(-historyLimit)];
+    async function predict(windowIds, temperature) {
       const input = new runtime.Tensor('int64', BigInt64Array.from(windowIds, BigInt), [1, windowIds.length]);
       let predictions;
       try {
@@ -858,23 +1361,20 @@
       const question = promptBox.value;
       const endId = tokenizer.special.get('<|end|>');
       const content = tokenizer.encode(question, !chat);
-      const historyLimit = config.context_length - systemIds.length;
+      // 无身份提示时仍保留 BOS，和离线评测的对话编码一致。基座模式在正文前单独添加 BOS。
+      const prefix = chat && !useIdentity.checked ? [tokenizer.bosId] : systemIds;
+      const historyLimit = config.context_length - prefix.length;
       let ids;
       if (chat) {
         // 系统消息在每次推理时放在窗口开头，对话历史只保存用户和助手的回合。
         ids = [...historyIds, tokenizer.special.get('<|user|>'), ...content, endId, tokenizer.special.get('<|assistant|>')];
-        if (output.textContent) chatLine(output.textContent);
-        chatLine('你', true);
-        chatLine(question);
-        chatLine('助手', true);
-        el('reset-chat').hidden = false;
+        promptBox.value = '';
+        resizePrompt();
       } else {
+        transcript.replaceChildren();
         ids = [tokenizer.bosId, ...content];
       }
-      output.textContent = '';
-      output.hidden = true;
-      placeholder.hidden = chat;
-      sheet.scrollTop = sheet.scrollHeight;
+      beginTurn(question);
       const limit = Number(el('length').value);
       const temperature = Number(el('temperature').value);
       const generated = [];
@@ -888,7 +1388,7 @@
         await pauseForPaint();
         if (stopRequested) break;
         if (ids.length > historyLimit) windowMoved = true;
-        const next = await predict(ids, temperature, historyLimit);
+        const next = await predict([...prefix, ...ids.slice(-historyLimit)], temperature);
         if (next === tokenizer.eosId || (chat && next === endId)) {
           reachedEnd = true;
           break;
@@ -898,7 +1398,7 @@
         const text = tokenizer.decode(generated);
         const atBottom = sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop <= 2;
         output.textContent = text;
-        placeholder.hidden = chat || !!text;
+        placeholder.hidden = !!text;
         output.hidden = !text;
         if (atBottom) sheet.scrollTop = sheet.scrollHeight;
       }
@@ -906,6 +1406,7 @@
       el('runtime').textContent = generated.length + ' token · ' + elapsed + ' 秒';
       el('runtime').hidden = false;
       el('copy').hidden = !output.textContent;
+      placeholder.hidden = true;
       if (chat) {
         // 裁剪推理用的 token，页面中的早期对话仍可滚动查看。
         historyIds = ids.concat(endId).slice(-historyLimit);
@@ -913,34 +1414,51 @@
         promptBox.value = '';
         if (!output.textContent) chatLine('（无回复）');
       } else if (!output.textContent) {
-        placeholder.textContent = stopRequested ? '已停止生成。' : '模型在此处结束了续写。';
+        chatLine(stopRequested ? '已停止生成。' : '模型在此处结束了续写。');
       }
       let message = stopRequested ? '已停止生成。' : '生成完成。';
       if (chat && !stopRequested && !reachedEnd) message = '已达到本轮生成上限。';
-      if (chat && windowMoved) message += '模型保留系统提示和最近 ' + historyLimit + ' 个对话 token。';
+      if (chat && windowMoved) message += '模型保留最近 ' + historyLimit + ' 个对话 token。';
       feedbackText(message);
     }
 
     document.querySelectorAll('.example').forEach(button => {
       button.addEventListener('click', () => {
-        promptBox.value = button.dataset.prompt;
-        promptBox.setCustomValidity('');
-        promptBox.focus();
+        fillPrompt(button.dataset.prompt);
       });
     });
-    promptBox.addEventListener('input', () => promptBox.setCustomValidity(''));
+    promptBox.addEventListener('input', () => {
+      promptBox.setCustomValidity('');
+      resizePrompt();
+    });
+    window.addEventListener('resize', () => { resizePrompt(); fitPanels(); });
+    promptBox.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!agentToggle.checked && !config) return chooseModel();
+      if (!submitButton.disabled) form.requestSubmit();
+    });
+    function chooseModel() {
+      feedbackText(available.size ? '请先选择一个模型。' : '暂无本地模型，可切换至 Agent。');
+      openModels();
+    }
+    useIdentity.addEventListener('change', () => {
+      if (!promptBox.value.trim()) promptBox.value = lastQuestion;
+      resetConversation();
+      promptBox.setCustomValidity('');
+      promptBox.focus();
+    });
     el('temperature').addEventListener('input', event => {
       customTemperature = true;
       el('temperature-display').value = Number(event.target.value).toFixed(1);
     });
     el('reset-chat').addEventListener('click', () => {
       resetConversation();
-      promptBox.value = '';
-      promptBox.setCustomValidity('');
-      promptBox.focus();
+      fillPrompt('');
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (!agentToggle.checked && !config) return chooseModel();
       if (generationInProgress || submitButton.disabled || (agentToggle.checked ? !api : !activeModel)) return;
       if (!promptBox.value.trim()) {
         promptBox.setCustomValidity(chatMode() ? '请输入问题。' : '请输入文本开头。');
@@ -949,11 +1467,17 @@
       }
       generationInProgress = true;
       stopRequested = false;
+      el('approval')?.remove();
       const previousLineCount = transcript.childElementCount;
       const previousReply = output.textContent;
+      const prompt = promptBox.value;
+      const previousSession = agentSession;
+      showSettings(false);
+      setModelInfoOpen(false);
+      el('reset-chat').disabled = true;
       if (!chatMode()) clearOutput();
       el('copy').hidden = el('runtime').hidden = true;
-      agentToggle.disabled = agentSize.disabled = el('fields').disabled = modelSelect.disabled = true;
+      agentToggle.disabled = agentModel.disabled = el('fields').disabled = modelSelect.disabled = true;
       submitButton.textContent = '生成中…';
       placeholder.textContent = chatMode() ? '正在准备回答…' : '正在准备续写…';
       sheet.setAttribute('aria-busy', 'true');
@@ -961,29 +1485,26 @@
         if (agentToggle.checked) await askAgent();
         else await generate();
       } catch (error) {
-        if (agentToggle.checked) {
-          placeholder.textContent = '回答将在这里显示。';
-          el('copy').hidden = !output.textContent;
-          feedbackText(error.message, !stopRequested);
-          return;
-        }
-        if (chatMode()) {
-          // 出错的回合不进入模型历史，保留输入供原样重试。
+        if (chatMode() && previousSession === agentSession) {
+          // 请求失败时恢复上一轮。审批票据已消费，不再恢复确认按钮。
           while (transcript.childElementCount > previousLineCount) transcript.lastElementChild.remove();
           output.textContent = previousReply;
           output.hidden = el('copy').hidden = !previousReply;
-          el('reset-chat').hidden = previousLineCount === 0;
-          placeholder.hidden = previousLineCount > 0;
+          workspace.classList.toggle('started', !!transcript.childElementCount);
+          if (!agentToggle.checked) promptBox.value = prompt;
         }
-        feedbackText('生成失败：' + error.message, true);
-        placeholder.textContent = '本次生成未完成。';
+        placeholder.hidden = true;
+        feedbackText(error.message, !stopRequested);
       } finally {
         generationInProgress = false;
+        el('reset-chat').disabled = false;
         sheet.setAttribute('aria-busy', 'false');
-        agentToggle.disabled = agentSize.disabled = el('fields').disabled = false;
+        agentToggle.disabled = agentModel.disabled = el('fields').disabled = false;
         modelSelect.disabled = !available.size;
         el('submit').textContent = submitLabel();
         el('stop').hidden = true;
+        resizePrompt();
+        if (matchMedia('(pointer:fine)').matches) promptBox.focus({preventScroll:true});
       }
     });
     el('stop').addEventListener('click', () => {
@@ -1015,12 +1536,15 @@
     modelInfoButton.addEventListener('click', () => setModelInfoOpen(modelInfoPanel.hidden));
     modelInfoButton.addEventListener('blur', () => setModelInfoOpen(false));
     document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('#model-label, #model-menu')) closeModels();
       if (!modelInfo.contains(event.target)) setModelInfoOpen(false);
+      if (!event.target.closest('#options, #settings')) showSettings(false);
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') setModelInfoOpen(false);
+      if (event.key === 'Escape') { setModelInfoOpen(false); showSettings(false); }
     });
     modelSelect.addEventListener('change', selectModel);
+    updateMode();
     discoverModels();
   </script>
 </body>

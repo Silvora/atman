@@ -25,7 +25,8 @@ class Features(unittest.TestCase):
     @unittest.skipUnless(find_spec("mcp") and os.name == "posix", "需要 MCP 和 POSIX")
     def test_web_script_all(self):
         script = Path(__file__).resolve().parents[1] / "scripts/agent_web.sh"
-        with subprocess.Popen(["bash", str(script), "--all", "--port", "0", "--device", "cpu"],
+        with subprocess.Popen(["bash", str(script), "--all", "--host", "127.0.0.1", "--port", "0", "--device", "cpu"],
+                              env={k: v for k, v in os.environ.items() if k != 'ATMAN_API_TOKEN'},
                               stdout=subprocess.PIPE, text=True) as process:
             try:
                 line = process.stdout.readline()

@@ -1,0 +1,23 @@
+{
+  "checkpoints": {
+    "s": "outputs/checkpoints/rl_s/best.pt",
+    "m": "outputs/checkpoints/rl_m/best.pt"
+  },
+  "output_dir": "outputs/experiments",
+  "retention": {
+    "general": "data/eval/multitask_zh.jsonl",
+    "short": "data/eval/dpo_short_zh.jsonl",
+    "receipt": "data/eval/dpo_receipt_zh.jsonl",
+    "dialogues": "data/processed/sft_dialogues/evaluation.jsonl",
+    "structured": "data/processed/alignment/heldout.jsonl"
+  },
+  "agent": {
+    "suite": "data/eval/agent_zh.jsonl",
+    "max_new_tokens": 128,
+    "clock_utc": "2026-01-15T16:30:00+00:00"
+  },
+  "model": {
+    "suite": "data/eval/multitask_22_zh.jsonl",
+    "max_new_tokens": 128
+  }
+}

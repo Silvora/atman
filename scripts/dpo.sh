@@ -72,14 +72,14 @@ if [[ "$action" == eval ]]; then
 import sys
 from pathlib import Path
 
-from src.training_config import load_config
+from src.utils.training_config import load_config
 
 config = load_config(Path(sys.argv[1]), sys.argv[2])
 print(Path(config["output_dir"]) / "best.pt")
 PY
 )
     if [[ ! -s "$checkpoint" ]]; then echo "尚未生成 $checkpoint" >&2; exit 1; fi
-    exec python -u -m src.alignment.evaluate --checkpoint "$checkpoint" --device "$backend" \
+    exec python -u -m src.benchmarks.model --checkpoint "$checkpoint" --device "$backend" \
         --suite data/eval/multitask_22_zh.jsonl --output "outputs/experiments/dpo_${model}.json"
 fi
 
@@ -89,7 +89,7 @@ python - "$config" "${models[@]}" <<'PY'
 import sys
 from pathlib import Path
 
-from src.training_config import load_config
+from src.utils.training_config import load_config
 
 for model in sys.argv[2:]:
     config = load_config(Path(sys.argv[1]), model)
@@ -136,5 +136,5 @@ else
     if [[ "$action" == --worker ]]; then exec "${command[@]}"; fi
 fi
 
-exec python -B -m src.background "outputs/logs/dpo_${model}.log" \
+exec python -B -m src.utils.background "outputs/logs/dpo_${model}.log" \
     "${command[@]}"

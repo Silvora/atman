@@ -18,7 +18,7 @@ from .dpo.pairs import TABLEQA, json_text, table_value
 from .sft.multitask import normalized, user_keys, excluded_prompts
 from .dpo.verified import logic_rows
 from ..pretraining.supplement import GUARDS, Guard, heldout, canonical
-from .evaluate import encode_history
+from ..utils.generation import encode_history
 from .dpo.data import prompt_hash
 from .sources.math import training_rows as math_rows
 from ..pretraining.data import sha256_file

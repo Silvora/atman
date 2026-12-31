@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.run_directory import fresh_output_directory
+from src.utils.run_directory import fresh_output_directory
 
 
 class RunDirectoryTests(unittest.TestCase):

@@ -76,7 +76,7 @@ class Runtime:
             message = str(exc) if isinstance(exc, ToolError) else "任务已取消。"
             if code == "timeout":
                 message = "任务已超时。"
-            if state["steps"]:
+            if state["steps"] and code not in {"incomplete_task", "wrong_unit", "broken_handoff"}:
                 message += "\n\n上一步结果\n" + state["steps"][-1]["result"]
             return {"status": "error", "answer": message, "stop_reason": code, **report(state)}
         except Exception:
@@ -110,11 +110,16 @@ class Runtime:
             else:
                 raw = self.registry.execute(action.tool, action.arguments, budget=budget.remaining(), cancel=budget)
             result = policy.observe(state, action, raw)
+            # 慢工具即使返回了值，也必须遵守同一份步骤截止时间和取消信号。
+            budget.check()
         except ToolError as exc:
             budget.check()
             record(state, "error", start, code=exc.code)
+            replanned = state.get("replanned")
             if state["usage"]["recoveries"] >= 2 or not policy.recover(state, exc.code):
                 raise
+            if state.get("replanned") and not replanned:
+                record(state, "replanned", start, code=exc.code, preserved=len(state["steps"]))
             state["usage"]["recoveries"] += 1
             state["error"] = exc.code
             # 不保存未解析的模型文本。仅回传已获授权的本地动作，供下一轮纠错。

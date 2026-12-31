@@ -49,7 +49,7 @@ python - "$config" "${models[@]}" <<'PY'
 from pathlib import Path
 import sys
 
-from src.training_config import load_config
+from src.utils.training_config import load_config
 
 for model in sys.argv[2:]:
     config = load_config(Path(sys.argv[1]), model)
@@ -94,5 +94,5 @@ else
     if [[ "$action" == --worker ]]; then exec "${command[@]}"; fi
 fi
 
-exec python -B -m src.background "outputs/logs/rl_${model}.log" \
+exec python -B -m src.utils.background "outputs/logs/rl_${model}.log" \
     "${command[@]}"

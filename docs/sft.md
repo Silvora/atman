@@ -9,7 +9,7 @@
 | 预训练 | 随机权重 | 预测下一个 token |
 | SFT | `pretrain_{size}/best.pt` | 同一次训练完成通用指令和专项对话监督 |
 | 可选 DPO | `sft_{size}/best.pt` | 用成对答案学习偏好 |
-| 强化学习 | SFT 或 DPO 的 `best.pt`，按配置选择 | 在线采样，用可复算答案奖励答对且主动结束的回复 |
+| 强化学习 | SFT 或 DPO 的 `best.pt`，按配置选择 | 在线采样，按公开标注或精确计算奖励答对且主动结束的回复 |
 | 可选领域微调 | 已对齐权重 | 根据具体场景调整模型，可采用 LoRA。训练入口待实现 |
 
 先下载固定版本的语料，对应规格的预训练完成后再启动 SFT。
@@ -56,22 +56,35 @@ bash scripts/rl.sh check "$MODEL" 0,1
 bash scripts/rl.sh "$MODEL" 0,1
 ```
 
-使用 Ape210K 公开验证分区作为原始题池，按标注算式精确复算，剔除归一化后与 SFT、DPO 或现有评测相同的题面，再按题面模板划分项目自己的训练集和验证集。两档共用 `data/processed/rl/` 下的 Parquet 和清单。[Ape210K 数据](https://github.com/Chenny0808/ape210k)
+S 和 M 从各自的 SFT `best.pt` 开始，共用 `data/processed/rl/` 下的训练集和验证集。首次执行 `prepare` 会按[下载清单](../scripts/download_data.sh)校验文件。每条样本的 `source_ref` 指向原文件和从 1 开始的行号，压缩包还包含成员名，C3 额外记录题号。各来源的筛选计数、文件指纹和分区数量见 `manifest.json`。
 
-M 默认从 SFT 权重开始。策略模型和固定参考模型使用同一份起始权重，每题默认采样 6 个回答。数值答对且主动结束得 1 分，合法数值答错且主动结束得 0.05 分，其余为 0 分。策略按组内相对奖励和 KL 约束更新，默认最多 2,000 步。验证记录起始模型基线，按答对且主动结束的题数选择 `outputs/checkpoints/rl_{size}/best.pt`。[RL 配置](../configs/rl.json)
+| 任务 | 训练数据及处理 |
+| --- | --- |
+| 基础算术、数字比较 | [DeepMind Mathematics](https://github.com/google-deepmind/mathematics_dataset) 的[预生成训练分区](https://huggingface.co/datasets/deepmind/math_dataset)。将可识别的两数题转成中文格式，按原操作数复算并核对标注。 |
+| 简单应用题 | [Calc-ape210k](https://huggingface.co/datasets/MU-NLPC/Calc-ape210k) 原始训练划分中的中文题。保留一至两步、数字匹配、能精确复算的整数答案。 |
+| 逻辑推理 | [OCNLI](https://github.com/CLUEbenchmark/OCNLI) 至少四人一致的推断标签，以及 [CLUE WSC](https://github.com/CLUEbenchmark/CLUE) 的指代判断。 |
+| 信息提取、JSON 结构化 | [人民日报 NER](https://huggingface.co/datasets/peoples-daily-ner/peoples_daily_ner) 和 [ULNER](https://github.com/Xu-913/ULNER)。核对原文位置，单实体摘录，多实体按标注输出数组。 |
+| 阅读理解、多轮对话理解 | [C3](https://github.com/nlpdata/c3) 的文章和对话选择题。保留原对话历史，只对最后的选项字母评分。 |
+| 指令遵循 | [ChnSentiCorp](https://huggingface.co/datasets/seamew/ChnSentiCorp) 的正负面标签，只覆盖按要求输出分类标签。 |
+
+仅使用训练分区。按文章、对话、前提、应用题数字模板或同类算术的操作数对分组，约 10% 留作验证。检查 SFT、本地评测及已存在的 DPO 数据。有预训练原文时，还检查至少 12 字符的完整材料是否原样出现。上述规则无法识别所有同义改写或上游标注错误。
+
+当前组合供非商业研究使用。[C3 使用条款](https://github.com/nlpdata/c3/blob/master/license.txt)限定非商业研究，[OCNLI](https://github.com/CLUEbenchmark/OCNLI#license) 采用 CC BY-NC 2.0。部分来源未明确数据许可，发布权重或另作他用前请逐项核对。
+
+[默认配置](../configs/rl.json)遍历训练集一轮，每步 4 题，每题采样 6 个回答。数值按精确值比较，JSON 检查字段、类型和数组内容，其余答案严格匹配。答对并主动结束得 1 分，其余得 0 分。每类固定抽 32 道验证题，按答对且主动结束的总数选择 `best.pt`。日志中的非同分组比例表示同一题的采样结果中既有得分也有零分的比例。
 
 ## 评测
 
 每次更新首页成绩时，用最近一次训练完成后按验证集选出的 `best.pt` 在同一套题集上重测。
 
-对话评测使用贪心解码，每轮最多生成 128 个新 token。中文多任务分数合计两份题集的 47 道客观题，开放题保留原文供人工复核。结构化任务按字符串或 JSON 值严格匹配。多轮题使用模型上一轮的实际回复，整段通过要求每轮答对且主动结束。数学题来自项目划分的 Ape210K 验证集，其中 256 题用于挑选 `best.pt`，其余 127 题另行汇总。每题最多生成 48 个新 token，按数值匹配计分。[22 类留出题](../data/eval/multitask_22_zh.jsonl) · [补充多任务题](../data/eval/multitask_zh.jsonl)
+对话评测使用贪心解码，每轮最多生成 128 个新 token。中文多任务分数合计两份题集的 47 道客观题，开放题保留原文供人工复核。结构化任务按字符串或 JSON 值严格匹配。多轮题使用模型上一轮的实际回复，整段通过要求每轮答对且主动结束。首页历史数学成绩使用旧版 Ape210K 验证集，其中 256 题用于挑选 `best.pt`，其余 127 题另行汇总。每题最多生成 48 个新 token，按数值匹配计分。[22 类留出题](../data/eval/multitask_22_zh.jsonl) · [补充多任务题](../data/eval/multitask_zh.jsonl)
 
 用以下命令从当前强化学习检查点重测 66 道中文题。完整报告保存在本地的 `outputs/experiments/rl_m.json`。
 
 ```bash
 MODEL=m
 RESULT_DIR=$(mktemp -d)
-python -m src.alignment.evaluate \
+python -m src.benchmarks.model \
   --checkpoint "outputs/checkpoints/rl_${MODEL}/best.pt" \
   --suite data/eval/multitask_22_zh.jsonl \
   --device cuda \
@@ -81,7 +94,7 @@ python -m src.alignment.evaluate \
 用同一份题集比较 DPO 前后的回答时，运行以下命令。
 
 ```bash
-python -m src.alignment.evaluate \
+python -m src.benchmarks.model \
   --checkpoint "outputs/checkpoints/sft_${MODEL}/best.pt" \
   --suite data/eval/multitask_22_zh.jsonl \
   --device cuda \
@@ -131,10 +144,11 @@ bash scripts/dpo.sh eval "$MODEL" 0
 从源码包开始时，先在仓库根目录安装导出依赖，再导出已有的 `best.pt`。以下命令按 `MODEL` 选择 S 或 M，导出文件写入 `web/models/`。已导出的模型可以直接打开网页使用。
 
 ```bash
-python -m pip install -r requirements-web.txt
+python -m pip install -r requirements.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
 bash scripts/export_web.sh "$MODEL" --stage rl
+bash scripts/export_web.sh "$MODEL" --stage distill
 ```
 
 ```bash
@@ -142,6 +156,6 @@ cd web
 serve .
 ```
 
-打开终端显示的网址。关闭 Agent 后，在模型列表中选择 SFT 或强化学习模型进行对话，选择预训练基座进行文本续写。只需导出已有权重且尚未导出的阶段。
+打开终端显示的网址。关闭 Agent 后，在模型列表中选择蒸馏、强化学习或 SFT 模型进行对话，选择预训练基座进行文本续写。本地模式不执行工具。只需导出已有权重且尚未导出的阶段。
 
 选择模型后，浏览器自动读取 ONNX 权重并初始化 WebAssembly 推理。切回本页已加载的模型时会直接复用推理会话。浏览器支持站点缓存时，刷新后可复用缓存的权重，推理会话会重新初始化。

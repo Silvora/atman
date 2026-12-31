@@ -63,7 +63,7 @@ S and M share the tokenizer and encoded corpus. A rerun overwrites `outputs/logs
 | S | 8 | 512 | 1,408 | 8 | 29,893,120 | 1,024 tokens |
 | M | 12 | 768 | 2,048 | 12 | 91,245,312 | 1,024 tokens |
 
-Both sizes use causal multi-head self-attention, RoPE, RMSNorm and SwiGLU. The input embedding and output projection share weights, counted once in the table. [Model implementation](../src/model.py) · [Pretraining configuration](../configs/pretrain.json)
+Both sizes use causal multi-head self-attention, RoPE, RMSNorm and SwiGLU. The input embedding and output projection share weights, counted once in the table. [Model implementation](../src/model/transformer.py) · [Model specifications](../src/model/config.py) · [Pretraining configuration](../configs/pretrain.json)
 
 Set `MODEL=s` or `MODEL=m` in your shell. The script uses the active environment’s CUDA build of PyTorch and single-node distributed data parallel training when multiple GPUs are selected.
 

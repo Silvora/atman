@@ -21,7 +21,7 @@ from src.pretraining.data import SPECIAL_TOKENS, sha256_file
 from src.model import AtmanLM, ModelConfig
 from src.alignment.dpo import train as dpo_train
 from src.alignment.sft import training
-from src.training_config import DPO_CONFIG, SFT_CONFIG, load_config
+from src.utils.training_config import DPO_CONFIG, SFT_CONFIG, load_config
 
 
 class SFTDataTests(unittest.TestCase):

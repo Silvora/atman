@@ -21,5 +21,5 @@ fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [[ -f "$config" ]] || { printf '找不到配置文件：%s\n' "$config" >&2; exit 1; }
-exec python -B -m src.background "outputs/logs/tokenizer.log" \
+exec python -B -m src.utils.background "outputs/logs/tokenizer.log" \
     python -u -m src.pretraining.train_tokenizer --config "$config"

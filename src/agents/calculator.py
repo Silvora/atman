@@ -70,7 +70,7 @@ def main():
     import torch
 
     from ..alignment.data import load_sft_tokenizer
-    from ..alignment.evaluate import TOKENIZER, evaluate_batch
+    from ..utils.generation import TOKENIZER, evaluate_batch
     from ..model import AtmanLM, ModelConfig
     from ..pretraining.data import sha256_file
 

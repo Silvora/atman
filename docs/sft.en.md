@@ -56,22 +56,35 @@ bash scripts/rl.sh check "$MODEL" 0,1
 bash scripts/rl.sh "$MODEL" 0,1
 ```
 
-Preparation uses the public Ape210K validation split as the source pool, recomputes annotated expressions with exact arithmetic, and filters normalized prompt matches against SFT, DPO and existing evaluation questions. It assigns question templates to the project's own training and validation splits. Both sizes share the Parquet files and manifest in `data/processed/rl/`. [Ape210K dataset](https://github.com/Chenny0808/ape210k)
+S and M start from their own SFT `best.pt` and share the training and validation files in `data/processed/rl/`. Run `prepare` once to verify the [downloads](../scripts/download_data.sh). Each `source_ref` identifies the original file and one-based row. ZIP references include a member name and C3 also records the question index. See `manifest.json` for filter counts, file hashes and split sizes.
 
-M starts from the SFT weights by default. The policy and frozen reference share the same starting checkpoint. The policy samples six answers per prompt by default. A correct numeric answer that stops earns 1, an incorrect numeric answer that stops earns 0.05, and other outcomes earn 0. Group-relative updates use a KL constraint and are capped at 2,000 steps by default. Validation records the starting checkpoint's baseline and selects `outputs/checkpoints/rl_{size}/best.pt` by the number of correct answers that stop. [RL configuration](../configs/rl.json)
+| Task | Training source and conversion |
+| --- | --- |
+| Arithmetic and number comparison | [DeepMind Mathematics](https://github.com/google-deepmind/mathematics_dataset) [pre-generated training splits](https://huggingface.co/datasets/deepmind/math_dataset). Convert supported two-operand questions to Chinese and check the original answer by exact calculation. |
+| Short word problems | Chinese questions from the original training split of [Calc-ape210k](https://huggingface.co/datasets/MU-NLPC/Calc-ape210k). Require matching operands, one or two operations and a verified integer answer. |
+| Logical reasoning | [OCNLI](https://github.com/CLUEbenchmark/OCNLI) labels with at least four agreeing annotators and [CLUE WSC](https://github.com/CLUEbenchmark/CLUE) coreference judgments. |
+| Extraction and structured JSON | [People’s Daily NER](https://huggingface.co/datasets/peoples-daily-ner/peoples_daily_ner) and [ULNER](https://github.com/Xu-913/ULNER). Check annotated spans and return one entity or ordered arrays. |
+| Reading and multi-turn dialogue comprehension | [C3](https://github.com/nlpdata/c3) passages and dialogues. Preserve the original turns and score the final choice letter. |
+| Instruction following | [ChnSentiCorp](https://huggingface.co/datasets/seamew/ChnSentiCorp) sentiment labels. This covers constrained classification only. |
+
+Only upstream training splits supply examples. Hold out about 10% by passage, dialogue, premise, number-masked word problem or operand pair within task. Filter matches against SFT, local evaluation and available DPO data. When pretraining text is present, check for verbatim reuse of complete materials of at least 12 characters. Paraphrases and incorrect upstream labels can remain.
+
+Use this mix for non-commercial research. [C3 terms](https://github.com/nlpdata/c3/blob/master/license.txt) limit usage to non-commercial research and [OCNLI](https://github.com/CLUEbenchmark/OCNLI#license) uses CC BY-NC 2.0. Some sources lack explicit dataset terms. Review each before releasing weights or using them for other purposes.
+
+[Defaults](../configs/rl.json) cover one full epoch with four questions per step and six samples per question. Compare numeric values exactly, check JSON fields, types and array contents, and require exact matches elsewhere. A correct answer that stops earns 1. Other outcomes earn 0. Select `best.pt` by total correct answers that stop on a fixed sample of 32 validation questions per task. The mixed-reward fraction counts questions with both successful and unsuccessful samples.
 
 ## Evaluation
 
 Each README update evaluates the validation-selected `best.pt` from the most recent completed run on the same suites.
 
-Dialogue evaluation uses greedy decoding and allows up to 128 new tokens per turn. The Chinese multitask score covers 47 questions with reference answers across two suites. Open-ended outputs are saved for human review. Structured tasks use exact string or JSON-value matching. Each dialogue turn sees the model's own prior answers, and a dialogue passes when every turn is correct and ends naturally. Math problems come from the project validation split of Ape210K. The 256 questions used to select `best.pt` and the remaining 127 questions are reported separately. Each question allows up to 48 new tokens and is scored by numeric match. [Held-out suite covering 22 categories](../data/eval/multitask_22_zh.jsonl) · [Additional multitask suite](../data/eval/multitask_zh.jsonl)
+Dialogue evaluation uses greedy decoding and allows up to 128 new tokens per turn. The Chinese multitask score covers 47 questions with reference answers across two suites. Open-ended outputs are saved for human review. Structured tasks use exact string or JSON-value matching. Each dialogue turn sees the model's own prior answers, and a dialogue passes when every turn is correct and ends naturally. The historical README math scores use the earlier project validation split of Ape210K. The 256 questions used to select `best.pt` and the remaining 127 questions are reported separately. Each question allows up to 48 new tokens and is scored by numeric match. [Held-out suite covering 22 categories](../data/eval/multitask_22_zh.jsonl) · [Additional multitask suite](../data/eval/multitask_zh.jsonl)
 
 To rerun the 66-question Chinese suite on the current reinforcement learning checkpoint, use the command below. The full local report is in `outputs/experiments/rl_m.json`.
 
 ```bash
 MODEL=m
 RESULT_DIR=$(mktemp -d)
-python -m src.alignment.evaluate \
+python -m src.benchmarks.model \
   --checkpoint "outputs/checkpoints/rl_${MODEL}/best.pt" \
   --suite data/eval/multitask_22_zh.jsonl \
   --device cuda \
@@ -81,7 +94,7 @@ python -m src.alignment.evaluate \
 Use the same suite to compare answers before and after DPO.
 
 ```bash
-python -m src.alignment.evaluate \
+python -m src.benchmarks.model \
   --checkpoint "outputs/checkpoints/sft_${MODEL}/best.pt" \
   --suite data/eval/multitask_22_zh.jsonl \
   --device cuda \
@@ -129,10 +142,11 @@ The build adds eligible records to the shared SFT corpus. Independent evaluation
 From the repository root, install the export dependencies and export the available `best.pt` checkpoints. The commands select S or M through `MODEL` and write to `web/models/`. If the models are already exported, start the static server directly.
 
 ```bash
-python -m pip install -r requirements-web.txt
+python -m pip install -r requirements.txt
 bash scripts/export_web.sh "$MODEL" --stage pretrain
 bash scripts/export_web.sh "$MODEL" --stage sft
 bash scripts/export_web.sh "$MODEL" --stage rl
+bash scripts/export_web.sh "$MODEL" --stage distill
 ```
 
 ```bash
@@ -140,6 +154,6 @@ cd web
 serve .
 ```
 
-Open the address printed in the terminal. With Agent off, choose an SFT or RL model for chat or a pretrained base model for text completion. Run only the export commands for checkpoints you have yet to export.
+Open the address printed in the terminal. With Agent off, choose a distilled, RL or SFT model for chat or a pretrained base model for text completion. Local mode does not execute tools. Run only the export commands for checkpoints you have yet to export.
 
 Selecting a model loads its ONNX weights and initializes WebAssembly inference automatically. Switching back to a model on the same page reuses its inference session. When browser storage is available, a refreshed page can reuse cached weights and initialize a new session.

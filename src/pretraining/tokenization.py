@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 import numpy as np
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
-from ..run_directory import check_directory
+from ..utils.run_directory import check_directory
 from .data import SPECIAL_TOKENS, SPLITS, iter_documents, prepare_documents, sha256_file
 
 

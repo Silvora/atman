@@ -1,4 +1,4 @@
-"""读取各训练阶段的模型配置。"""
+"""按模型规格读取各训练阶段的 JSON 配置。"""
 
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ PRETRAIN_CONFIG = Path("configs/pretrain.json")
 SFT_CONFIG = Path("configs/sft.json")
 DPO_CONFIG = Path("configs/dpo.json")
 RL_CONFIG = Path("configs/rl.json")
+DISTILL_CONFIG = Path("configs/distill.json")
 
 
 def load_config(path: Path, model_size: str) -> dict:

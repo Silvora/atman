@@ -9,12 +9,20 @@ S 和 M 共用一套 Agent 与执行环境。通过命令行或网页发起任�
 ### 网页
 
 ```bash
-bash scripts/agent_web.sh
+bash scripts/agent_web.sh --distilled-tools --device cuda
 ```
 
-打开 [Atman](http://127.0.0.1:8765)，开启 **Agent**，选择 S 或 M。展开“已调用”查看工具参数和结果。服务默认监听本机，可通过 SSH 转发 8765 端口。可用 `--device cpu` 或 `--device cuda` 指定设备。切换模式或模型时开始新对话，已加载的权重由服务复用。服务最多保留 64 个内存会话，空闲 30 分钟后失效。
+默认监听 `0.0.0.0:8765`。在可信内网打开 `http://服务器内网IP:8765`，开启 **Agent**，直接选择 S 或 M，无需令牌。`0.0.0.0` 是监听地址，不是浏览器访问地址。仅本机使用或通过 SSH 转发时加 `--host 127.0.0.1`，打开 [Atman](http://127.0.0.1:8765)。
 
-在可信局域网中，可运行 `bash scripts/agent_web.sh --host 192.168.1.10`，将示例 IP 换成服务器的内网地址，然后访问 `http://192.168.1.10:8765`。服务没有登录验证，请勿开放到公网。
+展开“已调用”查看工具参数和结果。可用 `--device cpu` 或 `--device cuda` 指定设备。切换模式或模型时开始新对话，已加载的权重由服务复用。服务最多保留 64 个内存会话，空闲 30 分钟后失效。
+
+默认用强化学习模型对话。选择 **M · 蒸馏** 或 **S · 蒸馏**，普通对话、RAG 和 `/auto` 都使用所选蒸馏模型，无需额外参数。Agent 直接读取 `outputs/checkpoints/distill_{m,s}/best.pt`，无需导出 ONNX。
+
+`--distilled-tools` 让使用强化学习模型的会话也能用同规格蒸馏模型执行 `/auto` 及其恢复任务。显式工具命令不加载模型。单请求使用独立 KV 缓存，不跨会话复用。
+
+未设置 `ATMAN_API_TOKEN` 时，前后台启动均免令牌，仅接受本机和私网 IPv4（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）的直接连接。能连上的设备都可以使用推理和已授权工具，MCP 写入仍需逐次确认。请用防火墙限制可信设备，不要通过反向代理或端口映射对公网开放。
+
+可选认证：启动前设置 `ATMAN_API_TOKEN`（24–256 个非空白可见 ASCII 字符），所有 `/api/` 请求都需要 `Authorization: Bearer <令牌>`。网页按需提示输入，仅在内存中保留。`unset ATMAN_API_TOKEN` 后重启可恢复免令牌模式。令牌不保护静态文件，也不加密 HTTP。`GET /api/health` 检查权重状态，不触发推理。
 
 也可在 `web/` 下继续运行 `serve .`。网页会用地址栏中的主机名连接同一台服务器的 8765 端口。静态页面默认使用 3000 端口，其他端口需在启动 Agent 时用 `--web-port` 指定。关闭 Agent 后，浏览器独立运行已导出的 ONNX 模型。
 
@@ -25,7 +33,7 @@ bash scripts/agent_web.sh
 在项目根目录安装依赖。后两条命令分别用于命令行测试和启动网页。
 
 ```bash
-python -m pip install -r requirements-mcp.txt
+python -m pip install -r requirements.txt
 bash scripts/agent.sh s --mcp-root docs --prompt '/files'
 bash scripts/agent_web.sh --mcp-root docs --mcp-fetch
 ```
@@ -44,7 +52,7 @@ bash scripts/agent_web.sh --mcp-root docs --mcp-fetch
 
 服务器只读取指定网址，支持公网 HTTPS 域名的 443 端口，最多跳转 3 次，每次重新校验解析地址。请求不携带 Cookie，不登录、不执行 JavaScript。仅接受 HTML 和纯文本，下载和解压后的大小均限 1 MiB。正文超过 24 KiB 时截取前段并标注。网址会显示在调用记录中，请勿传入带密钥的链接。网页内容直接展示，不进入后续模型对话。
 
-默认关闭文件访问。内置服务支持 Linux 和 macOS，接受相对路径，只读 UTF-8 的 `.md` 和 `.txt` 文档，单份上限 24 KiB。隐藏文件、链接和上级目录均不可访问。网页没有登录验证，所有能访问服务的人都能调用已启用的工具，请只共享专用文档目录。MCP 结果只在本轮展示，不写入模型历史，也不会触发后续调用。
+默认关闭文件访问。内置服务支持 Linux 和 macOS，接受相对路径，只读 UTF-8 的 `.md` 和 `.txt` 文档，单份上限 24 KiB。隐藏文件、链接和上级目录均不可访问。未设置令牌时，能访问服务的人都能调用已启用的工具，请只共享专用文档目录。MCP 结果只在本轮展示，不写入模型历史，也不会触发后续调用。
 
 接入其他可信的 [stdio 服务](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)时，两个脚本都支持 `--mcp-config .local/mcp.json`。下面的配置示例只开放第二个服务的目录查询。
 
@@ -54,24 +62,51 @@ bash scripts/agent_web.sh --mcp-root docs --mcp-fetch
 
 输入 `/mcp manuals.list_files {"path":"."}` 即可验证。`files`、`web` 和 `search` 是内置服务保留名。每次调用在项目根目录启动独立进程，初始化后获取[工具定义](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)，检查只读声明和参数，再执行一次。只接收不超过 24 KiB 的文本，搜索限时 14 秒，网页获取限时 12 秒，其他 MCP 调用限时 5 秒，额外预留 3 秒回收进程。外部程序拥有启动账号的权限，只读声明无法限制程序本身的行为，请仅配置可信程序。
 
+### MCP 逐次审批
+
+下面的命令启用本地功能，不开放联网搜索：
+
+```bash
+bash scripts/agent_web.sh --distilled-tools --device cuda --memory --knowledge docs --mcp-root docs --mcp-config configs/mcp.example.json
+```
+
+[示例配置](../configs/mcp.example.json)启用独立待办服务，`--all` 不会自动启用它。`read_only_tools` 直接读取，`approval_tools` 每次确认，两份名单不得重复。审批工具必须声明 `destructiveHint=false`。声明不是安全沙箱，只配置可信程序。
+
+| 输入 | 行为 |
+| --- | --- |
+| `/mcp todo.list_tasks` | 查看最近 50 条待办 |
+| `/mcp todo.add_task {"title":"核对资料"}` | 确认后创建 |
+| `/mcp todo.complete_task {"task_id":1}` | 确认后标记完成 |
+
+网页点击确认或拒绝；交互命令行回复 `/approve 编号` 或 `/deny 编号`，不使用单次 `--prompt`。编号只在原会话下一轮有效，120 秒后失效；不会自动重试。返回 `outcome_unknown` 时先查询外部状态。`.local/todo.sqlite3` 由使用该配置的客户端共享，不是个人记忆。
+
 ### 搜索、知识库、记忆与多步任务
 
-安装 MCP 依赖后，运行 `bash scripts/agent_web.sh --all` 或 `bash scripts/agent.sh m --all`。默认文档和知识库均使用 `docs/`。可通过 `--mcp-root` 更换共享目录，通过 `--knowledge` 单独指定知识库。网页没有登录验证，只在可信网络中共享可公开的资料。
+安装 MCP 依赖后，运行 `bash scripts/agent_web.sh --all` 或 `bash scripts/agent.sh m --all`。默认文档和知识库均使用 `docs/`。可通过 `--mcp-root` 更换共享目录，通过 `--knowledge` 单独指定知识库。`--all` 不会切换模型，需要时另加 `--distilled-tools`。只在可信网络中共享可公开的资料。
 
 | 输入 | 作用 |
 | --- | --- |
 | `/search PyTorch` 或 `搜索 PyTorch` | 最多返回五条结果，包含标题、链接及可用摘要 |
 | `/rag 词表有多少项` 或 `知识库 词表有多少项` | 检索相关原文，标明文件和行号 |
+| `/rag /read pretraining.md \| 词表有多少项？` | 通过 MCP 只读这一份文档，按当次内容回答 |
 | `/remember 我的代号是海星` 或 `记住 我的代号是海星` | 显式保存一条记忆 |
+| `/edit 1 我的代号是海风` | 更新本人编号 1 的记忆 |
+| `/prefer 风格=简洁` · `/preferences` · `/unprefer 风格` | 设置、查看、移除默认回答偏好 |
 | `/memory` · `/recall 代号` · `/forget 1` | 列表、按关键词查找、按编号删除 |
 | `/plan 搜索 PyTorch` | 搜索、读取首条结果的项目官网或结果链接、摘录关键句 |
 | `/plan 12*3 \| 上一步+4` | 连续计算，结果为 40 |
 
 **联网搜索**。开启 `--mcp-search` 后，关键词会发送给 GitHub 仓库搜索和 Crossref 论文标题搜索。服务超时或限流时，保留可用结果并说明失败来源。通用网页搜索可使用 `--searxng https://search.example.org/search`，将示例地址换成自己的公网 HTTPS [SearXNG JSON 接口](https://docs.searxng.org/dev/search_api.html)，此时只向该接口发送查询。请勿搜索私密内容。
 
-**本地知识库**。使用 `--knowledge docs` 在启动时索引 UTF-8 的 Markdown 和 TXT 文档。修改后重启生效。单文件最多 1 MiB，合计最多 4 MiB、5000 个目录项、20000 个片段。使用二值词频的 BM25 变体检索至多三段原文，按实际 token 预算裁剪参考资料。模型摘录必须能在原文中连续匹配并包含相关词，否则展示原始片段。没有命中时明确提示。原文匹配只能核对出处，仍需判断内容是否回答了问题。
+**混合检索**。`--knowledge docs` 启动时索引 UTF-8 Markdown 和 TXT。单文件最多 1 MiB，合计最多 4 MiB、5000 个目录项、20000 个片段；文件修改后重启。BM25 和 TF-IDF 余弦检索各取前 24 段，融合排名，按短语、数值和相关度重排去重，最多返回 3 段。网页或 JSON 的 `retrieval` 可查看来源和排名。生成内容不能核实为连续原文时显示原始片段，引用不保证理解正确。
 
-**长期记忆**。开启 `--memory` 后，仅通过明确的保存和删除命令修改记忆。普通对话最多使用两条相关记忆，工具请求不会附加记忆。记录以明文存放在 `.local/memory.sqlite3`，每个空间最多 64 条，每条 200 个字符。命令行独立存储。浏览器按页面来源与接口地址保存随机访问凭证，S 和 M 跨新对话共享。清理浏览器存储前请先删除不需要的记忆，丢失凭证后无法通过网页找回，但记录仍留在服务器。请勿保存密钥。
+可加 `--rag-embeddings outputs/checkpoints/rl_s/best.pt` 将 TF-IDF 换为本机 Atman 词向量均值，在 CPU 上计算。它不是专用句向量模型，建议先用自己的资料对比两种模式。不会下载权重或把文档发给外部服务。
+
+**单文件问答**只需 `--mcp-root docs`。先用 `/files` 查看文件，再用 `/rag /read 相对路径 | 问题`。每次读取最多 24 KiB，不扩展到其他文件，不写入会话或长期索引。可用双引号限定名称。API 的 `citations` 仅包含实际展示的原文和出处；`no_evidence` 表示没有匹配依据。
+
+**长期记忆**。`--memory` 仅按显式命令保存、修改或删除。普通对话最多使用两条相关记忆，工具和 RAG 不读取记忆或偏好。每个空间最多 64 条，每条 200 字，明文存放在 `.local/memory.sqlite3`。命令行独立；网页按浏览器凭证隔离，S 和 M 共享。清理浏览器存储后服务器记录仍保留。请勿保存密钥。
+
+偏好选项为语言（中文、英文、中英双语）、风格（简洁、详细、通俗、正式）、格式（段落、列表、表格）。同一项再次设置会覆盖。偏好通过提示词生效，不保证模型严格遵循。
 
 **多步任务**支持用空格和竖线分隔步骤，例如 `/plan 搜索 PyTorch | 读取第2条 | 摘要`。只给出搜索目标时，读取失败可改选下一条候选链接。指定名次时严格遵守该选择。文档和网页内容只能用作数据。
 
@@ -113,6 +148,8 @@ bash scripts/agent.sh m --prompt '/resume'
 | --- | --- |
 | `/team 12*3 \| 上一步米换算成厘米` | 计算角色给出 36，复核后交给换算角色，得到 3600 厘米 |
 | `/auto 三盒各有十二支笔，一共有几支？` | 模型根据目标、工具结果与错误反馈逐步选择本地工具，需要模型权重 |
+| `/auto 全程是1.25，换成米是多少？` | 先追问原单位，在同一会话回复 `千米` 得到 `1250 米` |
+| `/auto 先算8乘90，再减去120，最后把结果从秒换算成分钟` | 明确的本地步骤按顺序执行，结果为 `10 分钟` |
 | `/pause 12*3 \| 上一步+4` | 执行第一步并保存任务。也可在 `/pause` 后接 `/team` 或 `/auto` |
 | `/tasks` | 列出当前客户端和规格下的任务 |
 | `/resume 编号` | 从最近一次保存的步骤继续。只有一个任务时可省略编号 |
@@ -120,7 +157,9 @@ bash scripts/agent.sh m --prompt '/resume'
 
 **协作**使用规则驱动的计算、换算、日期时间和复核角色。协调器分派子任务，复核算式、单位关系或日期格式后再交接。角色共享执行预算，无需额外加载权重。换算只接收整数或有限小数。复核能检查工具返回值，无法保证题意理解正确。
 
-**自主决策**仅在 `/auto` 中解析模型调用。每次接受一个完整 JSON 动作，例如 `{"tool":"calculator","arguments":{"expression":"12*3"}}`。完成时模型发出 `{"finish":true}`，程序返回最后一项工具结果。明确的单步请求会核对参数并直接结束。普通对话中出现的 JSON 不会触发工具。模型仅能选择计算、时间和换算，即使启用了 `--all` 也无权访问文件、网络、MCP 或记忆。建议单独评测模型选工具和参数的准确率。
+**自主决策**仅在 `/auto` 中解析模型调用。每次接受一个完整 JSON 动作，例如 `{"tool":"calculator","arguments":{"expression":"12*3"}}`。明确的单步请求会核对参数并直接结束。普通对话中出现的 JSON 不会触发工具。模型仅能选择计算、时间和换算，即使启用了 `--all` 也无权访问文件、网络、MCP 或记忆。
+
+**任务检查**：能逐段解析的明确步骤走本地计划（`source: rule`）；其余由模型提议（`source: model`）。收到 `finish` 时检查可识别的步骤数、数值交接和目标单位，缺步骤或交接错误会返回错误。检查不能证明题意理解正确。模型单独评测和教师回放不使用新增的规则计划或完成检查，权限和预算不变。
 
 **执行与恢复**每次运行限时 35 秒，每个任务最多完成 4 步、纠错 2 次、调用工具 6 次、请求模型决策 6 次。决策生成总预算为 512 token，每次上限为 128，并受用户设置的更小上限约束。截断或越权的请求直接停止。对可纠正的参数错误，模型可以根据错误码重新选择动作。重复的已完成调用会被拦截。
 
@@ -128,13 +167,52 @@ bash scripts/agent.sh m --prompt '/resume'
 
 CLI 和网页把本地任务的目标、步骤和预算以明文保存到 `.local/tasks.sqlite3`。浏览器使用本地随机凭证，与 CLI 和另一种模型规格隔离。清空对话会保留未完成的任务。每个空间最多 8 项，完成后移除，超过 24 小时未更新的记录在下次访问时清理。进程意外退出后，最长等待 90 秒即可重新接管。浏览器禁用存储或直接使用默认 Python 实例时，恢复仅限当前会话。请勿输入敏感信息。
 
+**动态重规划**。试试 `/auto 每箱有8瓶，3箱共有多少瓶，再减去5，最后乘2`。首段由模型提参，后续步骤按真实结果核对。提前结束或参数不符时，仅在剩余步骤能明确解析为依赖上一步的本地运算时接管（`source: replan`）。保留已成功步骤与原预算，不重试越权请求，不自动批准外部工具。第一步理解错误仍可能影响后续结果。
+
+## Agent Benchmark
+
+```bash
+bash scripts/benchmark.sh agent both 0,1   # 两张卡分别评测 S、M
+bash scripts/benchmark.sh agent m 0        # 单卡评测 M
+bash scripts/benchmark.sh agent both cpu   # CPU 顺序评测
+bash scripts/benchmark.sh model both 0,1   # 单独测 22 类基础对话任务
+bash scripts/benchmark.sh distill both 0,1 # 同题复测工具与对话
+bash scripts/benchmark.sh system both 0,1  # 本地系统验收，包含 MCP 工具测试
+bash scripts/benchmark.sh int8 both cpu    # CPU 浮点与部分 INT8 对比
+```
+
+默认从 [benchmark.json](../configs/benchmark.json) 读取 RL 的 `best.pt`，前台运行，不更新权重。单卡、CPU 或 MPS 下 `both` 依次运行。报告写入 `outputs/experiments/{agent,model}_{s,m}.json`，成功后才替换同名文件。对比其他权重前可更改 `output_dir` 保留基线。
+
+[32 道本地工具题](../data/eval/agent_zh.jsonl)包括计算 8 题、换算 8 题、时间 6 题、多步 6 题和故障恢复 4 题。每题向 `/auto` 传入用户问题，不提供参考动作或答案。时钟固定为 UTC 2026-01-15 16:30；故障题首次合法执行会返回 `tool_failed`。不启用网络、MCP 或长期记忆。
+
+| 指标 | 如何计分 |
+| --- | --- |
+| 首轮决策 | 分开统计 JSON 对象、调用格式、工具选择和参数正确率，重试不改首轮成绩。 |
+| 任务成功 | 正常结束、结果正确且实际调用顺序及参数符合参考轨迹。加法、乘法允许交换两项。 |
+| 主动结束与恢复 | 14 道规则自动结束题不计模型 `finish`。未实际执行或未触发故障时，对应比率为 `null`。 |
+| 效率 | 记录耗时、生成 token、模型决策次数和工具尝试次数，耗时不含加载权重。 |
+
+**2026-12-29 基线：** S、M 首轮分别有 28/32、31/32 条 JSON 对象，均沿用了请求字段，符合 `tool` 和 `arguments` 调用格式的都是 0/32。没有进入工具执行阶段，不能由此判断工具本身的正确率。普通规则路由不计入自主调用成绩。
+
+**动态工具蒸馏：** [本地完整任务](distillation.md)为 S 18/32、M 27/32。`system` 另测 20 项本地功能，包括混合规划、混合检索、偏好隔离和 MCP 逐次审批；两种规格均通过。P50/P95 为这组任务的延迟，不是并发吞吐量。
+
+`--int8` 仅支持 CPU，按通道动态量化前馈层的门控与上投影，不改写磁盘权重。抽测 S 的工具题从 4/8 降至 2/8，M 保持 6/8；两款模型的 9 道对话题均少答对 1 道，建议保留默认浮点。三种新报告分别保存在 `outputs/experiments/{distill,system,int8}/`。
+
 ## 代码结构
 
 | 目录 | 职责 |
 | --- | --- |
+| [src/model](../src/model/) | S、M 的模型结构、规格与参数校验 |
+| [src/pretraining](../src/pretraining/) | 分词、编码、预训练与文本续写 |
+| [src/alignment](../src/alignment/) | SFT 和 DPO 数据处理与训练 |
+| [src/benchmarks](../src/benchmarks/) | 对话与 Agent 评测、评分和报告 |
+| [src/reasoning](../src/reasoning/) | 强化学习数据、奖励计算与训练 |
 | [src/agents](../src/agents/) | 识别意图、规划下一步、分派角色、复核结果、检索知识与维护提示词 |
 | [src/harness](../src/harness/) | 推理、上下文、会话与任务管理、权限、预算、执行记录、工具与 MCP |
 | [src/api](../src/api/) | 命令行、HTTP 接口、模型复用与请求取消 |
+| [src/utils](../src/utils/) | 对话编码、批量生成、训练配置、后台任务与输出目录管理 |
+| [src/web](../src/web/) | 将训练权重导出为浏览器可加载的 ONNX 模型 |
+| [web](../web/) | 静态页面、浏览器推理库和已导出模型。在这里运行 `serve .` |
 
 使用 `--json` 或展开网页中的执行记录。单次工具调用见 `tool_call`，多步响应的 `steps` 包含角色、来源、参数和结果，`events` 记录完成、复核、错误和耗时，`usage` 给出调用及预算消耗。暂停时返回 `status=paused` 和 `task_id`。
 

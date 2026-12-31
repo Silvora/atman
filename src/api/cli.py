@@ -6,6 +6,7 @@ import sys
 
 from ..agents.agent import Agent, build_registry, features
 from ..harness.mcp import client
+from ..harness.inference import Inference, add_inference_options, tool_inference
 from ..harness.memory import Memory
 from ..harness.session import TASKS, TaskStore
 
@@ -19,11 +20,15 @@ def main():
     parser.add_argument("--max-new-tokens", type=int, default=128)
     parser.add_argument("--json", action="store_true", help="每轮输出一行完整 JSON")
     client.add_options(parser)
+    add_inference_options(parser)
     args = parser.parse_args()
     try:
         servers, knowledge, database = features(args)
-        agent = Agent(args.size, checkpoint=args.checkpoint, device=args.device,
-                      max_new_tokens=args.max_new_tokens, tasks=TaskStore(args.size, path=TASKS),
+        chat = Inference(args.size, args.checkpoint, args.device, args.max_new_tokens, int8=args.int8)
+        tools = tool_inference(args.size, args.device, int8=args.int8) if args.distilled_tools else None
+        if tools:
+            tools.limit = min(128, args.max_new_tokens)
+        agent = Agent(args.size, generate=chat, tool_generate=tools, tasks=TaskStore(args.size, path=TASKS),
                       registry=build_registry(servers), knowledge=knowledge,
                       memory=Memory(database) if database else None)
     except (ValueError, OSError) as exc:
@@ -31,6 +36,9 @@ def main():
 
     def display(text):
         response = agent.ask(text)
+        if args.prompt is not None and response["status"] == "confirmation":
+            print("未执行操作。审批需要同一会话，请去掉 --prompt 后交互式调用。", file=sys.stderr)
+            return "error"
         if args.json:
             print(json.dumps(response, ensure_ascii=False), flush=True)
         else:
@@ -43,7 +51,7 @@ def main():
         return 1 if display(args.prompt) == "error" else 0
     interactive = sys.stdin.isatty() and not args.json
     if interactive:
-        print("Atman · /auto 自动选工具 · /team 协作 · /tasks 任务 · /reset 清空会话 · /quit 退出")
+        print("Atman · /auto 自动选工具 · /mcp 已授权工具 · /preferences 偏好 · /tasks 任务 · /reset 清空会话 · /quit 退出")
     while True:
         try:
             text = input("你 > " if interactive else "").strip()

@@ -19,6 +19,8 @@ class Decision:
     arguments: dict | None = None
     price: str | None = None
     unit: str = ""
+    # 只保留换算所缺的槽位，不把整段聊天或模型猜测带到下一轮。
+    conversion: tuple[str, str] | None = None
 
 
 def calculation(expression, unit=""):
@@ -72,17 +74,24 @@ def mcp_route(text):
 
 def route(prompt, pending=None, last_result=None):
     text = prompt.strip()
+    if approval := re.fullmatch(r"/(approve|deny)(?:[ \t]+(.*))?", text):
+        return Decision("approval", arguments={"action": approval[1], "token": approval[2] or ""})
     command = re.fullmatch(
-        r"(/auto|/team|/tasks|/pause|/resume|/discard|/search|搜索|联网搜索|/rag|知识库|/remember|记住|/memory|查看记忆|/recall|回忆|/forget|忘记|/plan|规划)"
+        r"(/auto|/team|/tasks|/pause|/resume|/discard|/search|搜索|联网搜索|/rag|知识库|/remember|记住|/memory|查看记忆|/recall|回忆|/forget|忘记|/edit|/prefer|/preferences|/unprefer|/plan|规划)"
         r"(?:[ \t:：]+([^\r\n]+))?", text)
     if command:
         name, value = command.groups()
         name = {"搜索": "search", "联网搜索": "search", "知识库": "rag", "记住": "remember",
                 "查看记忆": "memory", "回忆": "recall", "忘记": "forget", "规划": "plan"}.get(name, name.lstrip("/"))
-        if not value and name not in ("memory", "recall", "tasks", "resume"):
+        if not value and name not in ("memory", "recall", "tasks", "resume", "preferences"):
             return Decision("clarify", "请在命令后输入内容。")
         if name == "search":
             return Decision("mcp", tool="mcp.search.search_web", arguments={"query": value})
+        if name == "rag" and re.match(r"/read(?:\s|$)", value):
+            path, _, query = value[5:].partition("|")
+            if not path.strip() or not query.strip():
+                return Decision("clarify", "用法：/rag /read 文件名.md | 你的问题")
+            return Decision("rag", arguments={"path": path.strip(), "value": query.strip()})
         target = name if name in TASK_COMMANDS or name == "rag" else "memory"
         return Decision(target, arguments={"action": name, "value": value or ""})
     if command := mcp_route(text):
@@ -104,7 +113,10 @@ def route(prompt, pending=None, last_result=None):
     if pending is not None:
         if compact in {"取消", "算了", "不用了", "/cancel"}:
             return Decision("clarify", "已取消上一次计算。")
-        match = re.fullmatch(QUANTITY, compact)
+        if pending.conversion and compact.lower() in converter.UNITS:
+            value, target = pending.conversion
+            return Decision("rule", tool="convert", arguments={"value": value, "from": compact, "to": target})
+        match = pending.price is not None and re.fullmatch(QUANTITY, compact)
         if match:
             count, unit = match.groups()
             if unit and pending.unit and unit != pending.unit:

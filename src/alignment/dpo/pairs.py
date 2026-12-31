@@ -16,11 +16,11 @@ from filelock import FileLock
 
 from ...model import AtmanLM, ModelConfig
 from ...pretraining.data import sha256_file
-from ...training_config import DPO_CONFIG, load_config
+from ...utils.training_config import DPO_CONFIG, load_config
 from ..sources.writing import request_revisions, revision_examples
 from ..data import ROOT, load_sft_tokenizer
 from ..sft.multitask import excluded_prompts, normalized, user_keys
-from ..evaluate import encode_history, evaluate_batch
+from ...utils.generation import encode_history, evaluate_batch
 from ..sources.structured import PHONE, TRAIN_MEMBER, belief, pick, text, record_bucket
 
 

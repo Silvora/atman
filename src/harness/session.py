@@ -25,6 +25,8 @@ class Conversation:
         self.history.clear()
         self.pending = None
         self.last_result = None
+        # 取消或超时后也不能复活已经消费的审批票据，故不进入 snapshot。
+        self.approval = None
 
     def snapshot(self):
         return self.history.copy(), self.pending, self.last_result

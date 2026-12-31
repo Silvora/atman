@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from ...pretraining.pretrain import gpu_ids
-from ...training_config import SFT_CONFIG, load_config
+from ...utils.training_config import SFT_CONFIG, load_config
 
 ROOT = Path(__file__).resolve().parents[3]
 

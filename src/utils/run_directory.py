@@ -1,4 +1,4 @@
-"""固定训练目录和写入锁，所有模型阶段共用。"""
+"""管理各训练阶段的固定输出目录和写入锁。"""
 
 from contextlib import contextmanager
 import os

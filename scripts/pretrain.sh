@@ -32,7 +32,7 @@ esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 if [[ $worker == false ]]; then
-    exec python -B -m src.background "outputs/logs/pretrain_${profile}.log" \
+    exec python -B -m src.utils.background "outputs/logs/pretrain_${profile}.log" \
         bash scripts/pretrain.sh --worker "$profile" "$gpus"
 fi
 

@@ -19,7 +19,7 @@ class ContextOverflow(ValueError):
 
 def fit_history(messages, tokenizer, ids, budget):
     """按真实 token 数保留系统消息、当前问题和能容纳的最近完整轮次。"""
-    from ..alignment.evaluate import encode_history
+    from ..utils.generation import encode_history
 
     start = int(messages[0]["role"] == "system")
     current = messages[:start] + messages[-1:]

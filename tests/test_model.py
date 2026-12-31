@@ -11,6 +11,7 @@ from torch.nn import functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.model import AtmanLM, ModelConfig
+from src.web.export_onnx import ROOT as EXPORT_ROOT, NextToken
 
 
 class ModelTests(unittest.TestCase):
@@ -25,6 +26,17 @@ class ModelTests(unittest.TestCase):
                 model = AtmanLM(ModelConfig.from_size(size, max_seq_len=16))
             self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), expected)
             self.assertIs(model.token_embedding.weight, model.lm_head.weight)
+
+    def test_web_export_uses_project_root_and_last_token(self) -> None:
+        # 导出器位于 src/web，权重和静态站点仍从项目根目录定位。
+        self.assertEqual(EXPORT_ROOT, Path(__file__).resolve().parents[1])
+        config = ModelConfig(num_layers=1, hidden_size=16, intermediate_size=32, num_heads=2)
+        model = AtmanLM(config).eval()
+        wrapper = NextToken(model)
+        with torch.inference_mode():
+            for length in (1, 7):
+                tokens = torch.arange(length).unsqueeze(0)
+                torch.testing.assert_close(wrapper(tokens), model(tokens)[:, -1])
 
     def test_future_tokens_do_not_change_prefix(self) -> None:
         torch.manual_seed(7)

@@ -21,8 +21,8 @@ from torch.nn.parallel import DistributedDataParallel
 from tokenizers import Tokenizer
 
 from ..model import AtmanLM, ModelConfig
-from ..run_directory import check_directory, fresh_output_directory
-from ..training_config import load_config
+from ..utils.run_directory import check_directory, fresh_output_directory
+from ..utils.training_config import load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from ..training_config import PRETRAIN_CONFIG
+from ..utils.training_config import PRETRAIN_CONFIG
 
 ROOT = Path(__file__).resolve().parents[2]
 

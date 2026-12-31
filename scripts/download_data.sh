@@ -14,7 +14,8 @@ usage() {
                    'bash scripts/download_data.sh --sft-comparison    下载多轮训练和独立评测所需公开记录' \
                    'bash scripts/download_data.sh --sft-posttrain     下载 MiniMind 和 TinyBrain 后训练补充语料' \
                    'bash scripts/download_data.sh --dpo    下载并校验 MiniMind 和 COIG-P 中文偏好数据' \
-                   'bash scripts/download_data.sh --rl    下载强化学习的公开数学题和题面去重所需评测数据'
+                   'bash scripts/download_data.sh --rl    下载多任务强化学习训练分区和排重所需文件' \
+                   'bash scripts/download_data.sh --distill    下载教师、工具调用、跨工具计算、澄清对话与独立评测数据'
 }
 
 case "$#:${1:-}" in
@@ -27,6 +28,7 @@ case "$#:${1:-}" in
     1:--sft-comparison) profile=sft-comparison ;;
     1:--sft-posttrain) profile=sft-posttrain ;;
     1:--rl) profile=rl ;;
+    1:--distill) profile=distill ;;
     1:--help|1:-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -44,9 +46,50 @@ FILES=(
     "$RAW/eval_tasks.parquet|478000|d78b9105a59428b4d3b97df78ea2f4ce4ea10eafbdb7a02a03a6c708637b07b8|$TINYBRAIN/posttrain/eval_tasks.parquet"
 )
 APE210K=52c52ebb517fdcd3dc69e908cc45f8bb0a121094
-if [[ $profile == rl ]]; then
+if [[ $profile == distill ]]; then
+    teacher=Qwen3-4B-Instruct-2507
+    base="https://www.modelscope.cn/models/Qwen/$teacher/resolve/2de2439ea21be1dc5cb21f22f88af07e43393cbb"
+    mirror="https://hf-mirror.com/Qwen/$teacher/resolve/cdbee75f17c01a7cc42f958dc650907174af0554"
+    FILES=()
+    while IFS='|' read -r name bytes digest; do
+        FILES+=("outputs/teachers/$teacher/$name|$bytes|$digest|$base/$name|$mirror/$name")
+    done < "$PROJECT_ROOT/src/distillation/teacher.files"
+    APE=MU-NLPC/Calc-ape210k/resolve/5142d8cea9154be7f1825c3956b176bea8270d68/original-splits/train-00000-of-00001-94f3143b81911768.parquet
+    UNITS=deepmind/math_dataset/resolve/1735887a7bc6267d42ad58da8454ced5227db17c/measurement__conversion/train/0000.parquet
+    GLAIVE=llamafactory/glaive_toolcall_zh/resolve/12cc99d1f129825c475d7df04a169b6d7468a518/glaive_toolcall_zh_1k.json
+    FILES+=(
+        "$RAW/distill_xlam.json|96116570|4ef5c6f0dc552f2231f93f5853a9ef431e9e806d7aa514d0f6b615606ce576c6|https://www.modelscope.cn/datasets/AI-ModelScope/xlam-function-calling-60k/resolve/5abf355b827fe457fa778e4a0991d03088399050/xlam_function_calling_60k.json"
+        "$RAW/distill_toolace.json|37154735|ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e|https://hf-mirror.com/datasets/Team-ACE/ToolACE/resolve/6bda777c88d21e5a204703c1ee45597a8fa4f734/data.json?download=true|https://huggingface.co/datasets/Team-ACE/ToolACE/resolve/6bda777c88d21e5a204703c1ee45597a8fa4f734/data.json"
+        "$RAW/risawoz_dst.zip|7416644|c149447ec9f9bd12d4f0d7e979161f5a1140c51ae68223451c25c7cad1a0d2cb|https://raw.githubusercontent.com/terryqj0107/RiSAWOZ/1e2d3be2b25a0540519db1664a172d85ddd62b29/RiSAWOZ-data/task2-data-DST.zip"
+        "$RAW/math23k_train.json|8357959|1d39158aa46dbe6a84b06c5e81dc42bf67435ec7acd93f579202fc318b189322|https://raw.githubusercontent.com/SCNU203/Math23k/b1135a5dddc77bcc30b4e8b021b25c68d6e15dea/math23k_train.json"
+        "$RAW/distill_glaive_zh.json|2378465|119fcf1d2b45f4885021c19447bf507ad270b99acf3a866e43aeefdcaacc5790|https://hf-mirror.com/datasets/$GLAIVE|https://huggingface.co/datasets/$GLAIVE"
+        "$RAW/distill_conversion.parquet|56890875|10b13652530db11c874536d899b151b19699ef46dc57639b880bee505bacb083|https://hf-mirror.com/datasets/$UNITS?download=true|https://huggingface.co/datasets/$UNITS"
+        "$RAW/minimind_agent_rl_math.jsonl|18372683|5f2f6f8e90d8d5c698561b7540ec8b4bc8cb0a568e329cd4e7fc4d378ccd60cb|https://www.modelscope.cn/datasets/gongjy/minimind_dataset/resolve/74aad49fa4443e7ed640d44bc4e9c7d1fe71ada5/agent_rl_math.jsonl|https://huggingface.co/datasets/jingyaogong/minimind_dataset/resolve/312afb4f76391145c6902f765bb51691c09a12f5/agent_rl_math.jsonl"
+        "$RAW/sft_t2t.jsonl|14096018369|b5dab3d590b3b4ae3bfeec891ba0c76b0de5acbec4f4b078dcd3912eb1735c79|https://www.modelscope.cn/datasets/gongjy/minimind_dataset/resolve/74aad49fa4443e7ed640d44bc4e9c7d1fe71ada5/sft_t2t.jsonl|https://huggingface.co/datasets/jingyaogong/minimind_dataset/resolve/312afb4f76391145c6902f765bb51691c09a12f5/sft_t2t.jsonl"
+        "$RAW/rl_ape_train.parquet|49628748|09f4fb7a2f86b1eb28750f7c61dbdac739aa21b07550278dae3fa087a687ca5b|https://hf-mirror.com/datasets/$APE?download=true|https://huggingface.co/datasets/$APE"
+    )
+elif [[ $profile == rl ]]; then
+    HF=https://hf-mirror.com/datasets
+    ORIGIN=https://huggingface.co/datasets
+    MATH=deepmind/math_dataset/resolve/1735887a7bc6267d42ad58da8454ced5227db17c
+    APE=MU-NLPC/Calc-ape210k/resolve/5142d8cea9154be7f1825c3956b176bea8270d68/original-splits/train-00000-of-00001-94f3143b81911768.parquet
+    DAILY=peoples-daily-ner/peoples_daily_ner/resolve/984c57a053b86b5ff268b21950d1d2965bff1c5a/peoples_daily_ner/train/0000.parquet
+    SENT=seamew/ChnSentiCorp/resolve/6916ece3dde06731f8be0a3a6b12fa28b731ff0d/default/chn_senti_corp-train.parquet
+    CLUE=https://storage.googleapis.com/cluebenchmark/tasks
+    ULNER=3fa34488818e91fc502bdd764d480feb6b39314f
     FILES=(
         "${FILES[@]:1}"
+        "$RAW/rl_add_sub.parquet|65996122|5fce6cb3063a8068fb0b41b5fe96f10ee470d3763f8d2550c95ddeaba9dc67ca|$HF/$MATH/arithmetic__add_or_sub/train/0000.parquet?download=true|$ORIGIN/$MATH/arithmetic__add_or_sub/train/0000.parquet"
+        "$RAW/rl_mul.parquet|51510733|282baed014eb73ea864ed630eb2213977aafe9945cd377d09ea653fe1baa566d|$HF/$MATH/arithmetic__mul/train/0000.parquet?download=true|$ORIGIN/$MATH/arithmetic__mul/train/0000.parquet"
+        "$RAW/rl_div.parquet|48379513|d412830b52a47a859f7ec69fb93fd2b5b6f24d19b5297d1c68866314da8f370a|$HF/$MATH/arithmetic__div/train/0000.parquet?download=true|$ORIGIN/$MATH/arithmetic__div/train/0000.parquet"
+        "$RAW/rl_compare.parquet|46634970|a06d801f966b0e858bf647dad3686cac6c4a036442b003af87d0c32acc3b277f|$HF/$MATH/comparison__pair/train/0000.parquet?download=true|$ORIGIN/$MATH/comparison__pair/train/0000.parquet"
+        "$RAW/rl_ape_train.parquet|49628748|09f4fb7a2f86b1eb28750f7c61dbdac739aa21b07550278dae3fa087a687ca5b|$HF/$APE?download=true|$ORIGIN/$APE"
+        "$RAW/rl_daily_ner.parquet|2040531|49265d12b04571662c5cd003019f39bf1c066717af86eee59619362cf9a5a9e6|$HF/$DAILY?download=true|$ORIGIN/$DAILY"
+        "$RAW/rl_sentiment.parquet|2217608|8865d41aef0f1a86acea47522705e1b32df571af064120cc15c6f396b048f2b7|$HF/$SENT?download=true|$ORIGIN/$SENT"
+        "$RAW/rl_c3.zip|3495930|20dfa683c57c9795129e22d8dd0c299d6b2a29fbc84758ef2ebdb8b2904d7e12|$CLUE/c3_public.zip"
+        "$RAW/rl_ocnli.zip|2195457|672220f457c07cda3e673c20dfc2079803451c3cf3893e7b90ceea3203236e74|$CLUE/ocnli_public.zip"
+        "$RAW/rl_ulner.jsonl|1375268|f177a9c825795b5ce28b03da201d268db85f12ee0f1d072a1fd43971d7fc91c0|https://cdn.jsdelivr.net/gh/Xu-913/ULNER@$ULNER/train.json|https://raw.githubusercontent.com/Xu-913/ULNER/$ULNER/train.json"
+        "$RAW/rl_wsc.zip|281384|ebe5f357b19392d601be401b2fd4246983f534809a078eab7bda1de418fb3ffe|$CLUE/cluewsc2020_public.zip"
         "$RAW/ape210k_valid.jsonl|1955771|4dd04177b44ba930d4a318934fe8c0de9fb2c510825a27dd2129280c1a2a5df1|https://cdn.jsdelivr.net/gh/Chenny0808/ape210k@$APE210K/data/valid.ape.json|https://raw.githubusercontent.com/Chenny0808/ape210k/$APE210K/data/valid.ape.json"
     )
 elif [[ $profile == sft-posttrain ]]; then

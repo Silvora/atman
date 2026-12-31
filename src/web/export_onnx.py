@@ -10,17 +10,18 @@ import tempfile
 import torch
 from torch import nn
 
-from .model import AtmanLM, ModelConfig
-from .training_config import DPO_CONFIG, PRETRAIN_CONFIG, RL_CONFIG, SFT_CONFIG, load_config
+from ..model import AtmanLM, ModelConfig
+from ..utils.training_config import DISTILL_CONFIG, DPO_CONFIG, PRETRAIN_CONFIG, RL_CONFIG, SFT_CONFIG, load_config
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 WEB_PREFIXES = {
     "pretrain": "",
     "sft": "sft-",
     "targeted_sft": "sft-multitask-",
     "dpo": "dpo-",
     "rl": "rl-",
+    "distill": "distill-",
 }
 TRAINING_CONFIGS = {
     "pretrain": PRETRAIN_CONFIG,
@@ -28,6 +29,7 @@ TRAINING_CONFIGS = {
     "targeted_sft": SFT_CONFIG,
     "dpo": DPO_CONFIG,
     "rl": RL_CONFIG,
+    "distill": DISTILL_CONFIG,
 }
 
 
@@ -50,7 +52,7 @@ def export(size, stage="pretrain"):
         import onnx
         import onnxruntime as ort
     except ImportError as exc:
-        raise ValueError("导出环境需要安装 onnx 和 onnxruntime") from exc
+        raise ValueError("缺少 ONNX 导出依赖，请先执行 python -m pip install -r requirements.txt") from exc
 
     training = load_config(ROOT / TRAINING_CONFIGS[stage], size)
     directory = ROOT / training["output_dir"]
@@ -111,7 +113,7 @@ def export(size, stage="pretrain"):
         if stage != "pretrain":
             for token in ("system", "user", "assistant", "end"):
                 metadata[f"{token}_token_id"] = special[f"<|{token}|>"]
-        if stage in ("targeted_sft", "dpo", "rl"):
+        if stage in ("targeted_sft", "dpo", "rl", "distill"):
             metadata["parent_step"] = checkpoint["parent_step"]
         (package / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         package.rename(destination)
@@ -122,7 +124,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("size", choices=("s", "m"))
     parser.add_argument("--stage", choices=tuple(WEB_PREFIXES), default="pretrain",
-                        help="选择预训练、SFT、DPO 或强化学习的最佳权重")
+                        help="选择预训练、SFT、DPO、强化学习或蒸馏的最佳权重")
     args = parser.parse_args()
     try:
         export(args.size, args.stage)

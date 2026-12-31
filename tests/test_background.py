@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from src.background import launch
+from src.utils.background import launch
 
 
 class BackgroundTests(unittest.TestCase):

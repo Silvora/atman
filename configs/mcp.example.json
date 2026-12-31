@@ -1,0 +1,7 @@
+{
+  "todo": {
+    "command": ["python", "-B", "-m", "src.harness.mcp.todo", ".local/todo.sqlite3"],
+    "read_only_tools": ["list_tasks"],
+    "approval_tools": ["add_task", "complete_task"]
+  }
+}

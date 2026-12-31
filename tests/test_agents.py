@@ -144,6 +144,9 @@ class AgentTests(unittest.TestCase):
         for path in sorted((ROOT / "data/eval").glob("*.jsonl")):
             for line in path.read_text(encoding="utf-8").splitlines():
                 row = json.loads(line)
+                if "actions" in row:
+                    # 工具题要求主动调用，和本测试的普通对话「不得误触发」目标相反。
+                    continue
                 a = Agent(generate=chat, registry=registry)
                 for turn in row.get("messages", []):
                     if turn["role"] == "user":

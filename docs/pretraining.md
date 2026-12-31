@@ -63,7 +63,7 @@ S 和 M 共用词表和编码。重跑会覆盖 `outputs/logs/tokenizer.log` 并
 | S | 8 | 512 | 1,408 | 8 | 29,893,120 | 1,024 token |
 | M | 12 | 768 | 2,048 | 12 | 91,245,312 | 1,024 token |
 
-两个模型都使用多头因果自注意力、RoPE、RMSNorm 和 SwiGLU。输入词嵌入与输出投影共享权重，表中只计一次。[模型实现](../src/model.py) · [预训练配置](../configs/pretrain.json)
+两个模型都使用多头因果自注意力、RoPE、RMSNorm 和 SwiGLU。输入词嵌入与输出投影共享权重，表中只计一次。[模型实现](../src/model/transformer.py) · [模型规格](../src/model/config.py) · [预训练配置](../configs/pretrain.json)
 
 选择模型规格后，用同一个脚本启动训练。下面以 S 为例，训练 M 时把 `MODEL=s` 换成 `MODEL=m`。脚本使用当前环境的 CUDA 版 PyTorch，多卡通过单机 DDP 训练同一个模型。
 

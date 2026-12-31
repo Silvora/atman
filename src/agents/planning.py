@@ -11,8 +11,10 @@ from ..harness.registry import ToolError
 from ..harness.runtime import Action, Runtime
 from ..harness.session import TaskStore
 from ..harness.tools.calculator import format_number
+from ..harness.tools.converter import UNITS
 from ..harness.trace import record
 from .autonomy import AutoPlanner
+from .goals import bind_result, continuation, explicit_steps, missing_input, requirements
 from .router import route
 from .team import Team
 
@@ -64,20 +66,26 @@ def steps(goal, *, team=False):
     if not all(parts) or len(parts) > MAX_STEPS or len(set(parts)) != len(parts):
         raise ToolError("invalid_plan", "计划最多 4 步，不能有空步骤或重复步骤。")
     # 在网络访问前预检整个计划。禁止上一步的计算值进入搜索、URL 或外部服务参数。
-    previous = ""
+    previous, previous_unit = "", None
     for index, step in enumerate(parts, 1):
         if step == "摘要" and previous in (FETCH, "mcp.files.read_file"):
             previous = "extract"
         elif re.fullmatch(r"读取第[1-5]条", step) and previous == SEARCH:
             previous = FETCH
         else:
-            name = route(step.replace("上一步", "1" if team else "(1)")).tool
+            decision = route(step.replace("上一步", "1"))
+            name = decision.tool
             if "上一步" in step:
-                if previous != "calculator" or not (name == "calculator" or team and name == "convert"):
-                    raise ToolError("invalid_plan", "上一步应为数值，且只能用于计算或协作换算。")
+                if (previous not in ('calculator', 'convert') or name not in ('calculator', 'convert')
+                        or re.search(r'[\d.]上一步|上一步[\d.]', step)):
+                    raise ToolError("invalid_plan", "上一步应为独立数值，且只能用于计算或换算。")
+                if (previous == 'convert' and name == 'convert'
+                        and previous_unit != UNITS[decision.arguments['from'].lower()]):
+                    raise ToolError('invalid_plan', '换算起始单位必须与上一步的输出单位一致。')
             if name not in READ and name not in LOCAL:
                 raise ToolError("invalid_plan", f"第 {index} 步不支持，请使用明确的只读工具命令。")
             previous = name
+            previous_unit = UNITS[decision.arguments['to'].lower()] if name == 'convert' else None
     return parts
 
 
@@ -85,8 +93,7 @@ class Plan:
     def __init__(self, state):
         self.team = Team() if state["mode"] == "team" else None
         self.parts = steps(state["goal"], team=bool(self.team))
-        placeholder = "1" if self.team else "(1)"
-        self.local = all(route(part.replace("上一步", placeholder)).tool in LOCAL for part in self.parts)
+        self.local = all(route(part.replace("上一步", '1')).tool in LOCAL for part in self.parts)
         if self.team and not self.local:
             raise ToolError("forbidden", "协作仅支持本地计算、换算和日期时间。")
         # 仅单一搜索目标允许改选候选页。显式指定的名次必须严格遵守。
@@ -116,17 +123,7 @@ class Plan:
                 raise ToolError("fetch_failed", str(exc)) from None
             return Action(FETCH, {"url": url})
         if "上一步" in step:
-            previous = completed[-1]
-            value = previous["result"]
-            if previous["tool"] != "calculator" or not re.fullmatch(r"-?\d+(?:/\d+)?", value):
-                raise ToolError("invalid_plan", "上一步需要是计算结果。")
-            if self.team and route(step.replace("上一步", "1")).tool == "convert":
-                value = format_number(value)
-                if "/" in value:
-                    raise ToolError("invalid_plan", "换算需要有限小数或整数。")
-                step = step.replace("上一步", value)
-            else:
-                step = step.replace("上一步", f"({value})")
+            step = bind_result(step, completed[-1])
         decision = route(step)
         if not decision.tool:
             raise ToolError("invalid_plan", "无法解析该步骤。")
@@ -163,9 +160,20 @@ class Plan:
         return self.raw or last["result"]
 
 
-def execute(runtime, mode, value, generate, cancel):
+def execute(runtime, mode, value, generate, cancel, *, model_only=False):
     def factory(state):
-        return AutoPlanner(generate, runtime.registry) if state["mode"] == "auto" else Plan(state)
+        if state["mode"] != "auto":
+            return Plan(state)
+        # 评测和教师回放保留原始模型轨迹；权限、预算和参数验证始终由 Runtime 执行。
+        if model_only:
+            return AutoPlanner(generate, runtime.registry)
+        goal = state["goal"]
+        completion = requirements(goal, MAX_STEPS)
+        if missing := missing_input(goal):
+            raise ToolError("missing_input", missing.answer)
+        if compiled := explicit_steps(goal):
+            return Plan({**state, "goal": compiled})
+        return AutoPlanner(generate, runtime.registry, completion, continuation(goal))
 
     return runtime.run(mode, value, factory, seconds=TIME_BUDGET, max_steps=MAX_STEPS, cancel=cancel)
 

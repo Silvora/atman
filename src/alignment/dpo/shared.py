@@ -17,7 +17,7 @@ from ..sources.structured import pick, record_bucket
 from .pairs import (FCGEC, RISAWOZ, TABLEQA, SOURCES, edit_pairs, revision_candidates, state_pairs,
                     table_candidates, table_pairs as annotated_table_pairs)
 from ..prepare import OUTPUT as ALIGNMENT, RAW, general_rows, json_rows, record_pairs, table_pairs
-from ...training_config import DPO_CONFIG, load_config
+from ...utils.training_config import DPO_CONFIG, load_config
 from ...pretraining.supplement import canonical, DIGITS
 from ..sources.math import protected_questions
 from .data import public_pairs, minimind_source, download_public

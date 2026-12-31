@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.pretraining.tokenization import run as tokenize
 from src.pretraining.training import TokenBlocks, atomic_save, load_inputs, sha256_file, train, validate_config
-from src.training_config import PRETRAIN_CONFIG, load_config
+from src.utils.training_config import PRETRAIN_CONFIG, load_config
 
 
 class TrainingTests(unittest.TestCase):

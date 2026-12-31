@@ -17,7 +17,7 @@ from . import data as base
 from ..data import ROOT, identity_text, load_sft_tokenizer, preference_identity
 from ..sft.multitask import excluded_prompts, normalized
 from ...pretraining.data import sha256_file
-from ...training_config import DPO_CONFIG, load_config
+from ...utils.training_config import DPO_CONFIG, load_config
 
 
 CHINESE = re.compile(r"[\u3400-\u9fff]")

@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import nullcontext
-from fractions import Fraction
 import json
 import math
 import os
@@ -17,12 +16,14 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel
 
 from ..alignment.data import load_sft_tokenizer
-from ..alignment.evaluate import encode_history
+from ..utils.generation import encode_history
 from ..alignment.sft.training import _save_best_from_latest, _validate_settings, output_directory, training_output
 from ..model import AtmanLM, ModelConfig
 from ..pretraining.training import atomic_save, learning_rate, project_path, sha256_file
-from ..training_config import RL_CONFIG, load_config
-from .data import response_number
+from ..utils.training_config import RL_CONFIG, load_config
+from .data import FORMAT
+from .rewards import score
+from .sources import TASKS
 
 
 @torch.inference_mode()
@@ -60,15 +61,6 @@ def generate(model, prompts, ids, limit, device, amp, *, temperature=None, gener
     return results
 
 
-def score(completion, tokenizer, expected):
-    tokens, stopped = completion
-    text = tokenizer.decode(tokens[:-1] if stopped else tokens, skip_special_tokens=False)
-    parsed = response_number(text)
-    correct = parsed is not None and parsed == expected
-    reward = 1.0 if correct and stopped else 0.05 if parsed is not None and stopped else 0.0
-    return reward, correct, stopped
-
-
 def policy_loss(policy, reference, prompt, completions, rewards, config, device, amp):
     """一批在线样本只更新一次，使用组内相对奖励和固定参考模型的 KL 约束。"""
     replies = [tokens for tokens, _ in completions]
@@ -101,46 +93,77 @@ def load_data(config, tokenizer, ids, limit, fingerprint):
         raise FileNotFoundError(f"找不到 RL 数据 {directory}，请运行 bash scripts/rl.sh prepare")
     with FileLock(str(directory) + ".lock"):
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format_version") != FORMAT:
+            raise ValueError("需要多任务 RL 数据，请执行 bash scripts/rl.sh prepare")
         if manifest["tokenizer_sha256"] != fingerprint:
             raise ValueError("RL 数据与当前分词器的指纹不符，请重新准备")
-        datasets = {}
+        datasets, groups = {}, set()
         for split in ("train", "validation"):
             path = directory / f"{split}.parquet"
             if sha256_file(path) != manifest["splits_sha256"][split]:
                 raise ValueError(f"{path} 与清单的指纹不一致")
             items = []
-            for row in pq.read_table(path, columns=["prompt", "answer"]).to_pylist():
-                messages = [{"role": "user", "content": row["prompt"]}]
-                prompt = encode_history(messages, tokenizer, ids)
-                if len(prompt) <= limit:
-                    items.append((prompt, Fraction(row["answer"])))
-            if not items:
-                raise ValueError(f"{path} 没有能在当前上下文中完整生成的样本")
+            split_groups = set()
+            for row in pq.read_table(path).to_pylist():
+                prompt = encode_history(row["messages"], tokenizer, ids)
+                answer = row["answer"]
+                answer_ids = tokenizer.encode(answer, add_special_tokens=False).ids
+                if row["task"] not in TASKS or not answer_ids:
+                    raise ValueError(f"任务或答案无效 {row['source_ref']}")
+                if len(prompt) > limit or len(answer_ids) + 1 > config["max_new_tokens"]:
+                    raise ValueError(f"样本超出上下文或回答预算 {row['source_ref']}")
+                if row["group"] in groups:
+                    raise ValueError(f"训练与验证材料重复 {row['source_ref']}")
+                split_groups.add(row["group"])
+                items.append((prompt, (row["task"], answer)))
+            if not items or len(items) != manifest["counts"][split]:
+                raise ValueError(f"{path} 样本数与清单不符或分区为空")
+            groups.update(split_groups)
             datasets[split] = items
     return datasets, manifest["splits_sha256"]
 
 
+def validation_sample(holdout, count, seed):
+    """固定分层抽样，各任务轮流取题。未抽出的验证题留作复测。"""
+    groups = {task: [] for task in TASKS}
+    for item in holdout:
+        groups[item[1][0]].append(item)
+    rng = np.random.default_rng(seed)
+    for items in groups.values():
+        rng.shuffle(items)
+    sample = []
+    while len(sample) < min(count, len(holdout)):
+        for items in groups.values():
+            if items and len(sample) < count:
+                sample.append(items.pop())
+    return sample
+
+
 def validate(model, dataset, tokenizer, ids, config, device, rank, world, amp):
     local = dataset[rank::world]
-    counts = [0, 0, 0, len(local)]
+    counts = {task: [0, 0, 0, 0] for task in TASKS}
     for start in range(0, len(local), config["batch_size"]):
         batch = local[start:start + config["batch_size"]]
         completions = generate(model, [row[0] for row in batch], ids, config["max_new_tokens"], device, amp)
         for result, (_, expected) in zip(completions, batch, strict=True):
             _, correct, stopped = score(result, tokenizer, expected)
-            counts[0] += correct and stopped
-            counts[1] += correct
-            counts[2] += stopped
-    totals = torch.tensor(counts, device=device)
+            row = counts[expected[0]]
+            row[0] += correct and stopped
+            row[1] += correct
+            row[2] += stopped
+            row[3] += 1
+    totals = torch.tensor(list(counts.values()), device=device)
     if world > 1:
         dist.all_reduce(totals)
-    exact_stop, exact, stopped, total = totals.tolist()
-    return {"exact_and_stopped": exact_stop, "exact": exact, "stopped": stopped, "total": total}
+    keys = ("exact_and_stopped", "exact", "stopped", "total")
+    metrics = dict(zip(keys, totals.sum(0).tolist()))
+    metrics["by_task"] = {task: dict(zip(keys, row)) for task, row in zip(TASKS, totals.tolist())}
+    return metrics
 
 
 def update(policy, wrapped, reference, rows, tokenizer, ids, config, optimizer,
            device, rank, world, amp, generator):
-    stats = torch.zeros(2, device=device)
+    stats = torch.zeros(3, device=device)
     optimizer.zero_grad(set_to_none=True)
     for start in range(0, len(rows), world):
         index = start + rank
@@ -150,7 +173,7 @@ def update(policy, wrapped, reference, rows, tokenizer, ids, config, optimizer,
                            temperature=config["temperature"], generator=generator)
         rewards = [score(result, tokenizer, expected)[0] for result in samples]
         if real:
-            stats += stats.new_tensor([sum(rewards) / len(rewards), min(rewards) != max(rewards)])
+            stats += stats.new_tensor([sum(rewards) / len(rewards), min(rewards) != max(rewards), max(rewards)])
         sync = world == 1 or start + world >= len(rows)
         with nullcontext() if sync else wrapped.no_sync():
             loss = policy_loss(wrapped, reference, prompt, samples, rewards, config, device, amp)
@@ -164,10 +187,12 @@ def update(policy, wrapped, reference, rows, tokenizer, ids, config, optimizer,
 
 def train(config, device, rank, world, dry_run=False):
     _validate_settings(config)
-    for name in ("group_size", "global_batch_size", "max_steps", "max_new_tokens", "validation_samples"):
+    for name in ("group_size", "global_batch_size", "max_new_tokens", "validation_samples"):
         minimum = 2 if name == "group_size" else 1
         if type(config[name]) is not int or config[name] < minimum:
             raise ValueError(f"{name} 须为不小于 {minimum} 的整数")
+    if "max_steps" in config and (type(config["max_steps"]) is not int or config["max_steps"] < 1):
+        raise ValueError("max_steps 须为正整数")
     for name in ("temperature", "kl_beta"):
         if not math.isfinite(config[name]) or config[name] <= 0:
             raise ValueError(f"{name} 须为有限正数")
@@ -187,11 +212,11 @@ def train(config, device, rank, world, dry_run=False):
     limit = spec.max_seq_len - config["max_new_tokens"] + 1
     datasets, hashes = load_data(config, tokenizer, ids, limit, fingerprint)
     rows, holdout = datasets["train"], datasets["validation"]
-    val_order = np.random.default_rng(config["seed"]).permutation(len(holdout))
-    holdout = [holdout[i] for i in val_order[:config["validation_samples"]]]
+    holdout = validation_sample(holdout, config["validation_samples"], config["seed"])
     batch_size = config["global_batch_size"]
     batches = math.ceil(len(rows) / batch_size)
-    total = min(config["max_steps"], batches * config["epochs"])
+    total = batches * config["epochs"]
+    total = min(config.get("max_steps", total), total)
     policy = AtmanLM(spec)
     policy.load_state_dict(checkpoint["model"])
     policy.to(device)
@@ -206,7 +231,8 @@ def train(config, device, rank, world, dry_run=False):
               f"训练题 {len(rows):,} | "
               f"验证题 {len(holdout):,} | 优化步 {total:,} | {device} × {world}", flush=True)
     if dry_run:
-        results = validate(policy, holdout[:world * config["batch_size"]], tokenizer, ids, config, device, rank, world, amp)
+        subset = holdout[:max(len(TASKS), world * config["batch_size"])]
+        results = validate(policy, subset, tokenizer, ids, config, device, rank, world, amp)
         prompt, expected = rows[rank % len(rows)]
         samples = generate(policy, [prompt] * config["group_size"], ids, config["max_new_tokens"], device, amp,
                            temperature=config["temperature"], generator=generator)
@@ -235,6 +261,8 @@ def train(config, device, rank, world, dry_run=False):
         print(f"起始模型基线 {baseline}", flush=True)
     best_score, best_step = (-1, -1), 0
     with training_output(output, device, rank, world) as run_output:
+        window = np.zeros(3)
+        examples = 0
         for step in range(1, total + 1):
             epoch, batch = divmod(step - 1, batches)
             if batch == 0:
@@ -243,11 +271,17 @@ def train(config, device, rank, world, dry_run=False):
             rate = learning_rate(step - 1, total, schedule)
             for group in optimizer.param_groups:
                 group["lr"] = rate
-            reward, varied = update(policy, wrapped, reference, chosen, tokenizer, ids, config, optimizer,
-                                    device, rank, world, amp, generator)
+            stats = update(policy, wrapped, reference, chosen, tokenizer, ids, config, optimizer,
+                           device, rank, world, amp, generator)
+            if rank == 0:
+                window += np.asarray(stats) * len(chosen)
+                examples += len(chosen)
             if rank == 0 and (step == 1 or step % config["log_interval"] == 0 or step in marks):
+                reward, varied, solved = window / examples
+                window.fill(0)
+                examples = 0
                 print(f"RL step {step}/{total} ({step / total:.1%}) | 奖励 {reward:.4f} | "
-                      f"非同分组 {varied:.1%} | lr={rate:.3g}", flush=True)
+                      f"非同分组 {varied:.1%} | 组内至少一次正确并结束 {solved:.1%} | lr={rate:.3g}", flush=True)
             if step in marks:
                 metrics = validate(policy, holdout, tokenizer, ids, config, device, rank, world, amp)
                 value = (metrics["exact_and_stopped"], metrics["exact"])

@@ -1,4 +1,4 @@
-"""通过受信任的本地配置，将只读 MCP stdio 工具接入同步 Agent。"""
+"""MCP stdio：只读白名单与逐次审批白名单独立，默认不启用任何写操作。"""
 
 import asyncio
 from dataclasses import dataclass, field
@@ -24,6 +24,7 @@ class Service:
     command: tuple[str, ...]
     tools: tuple[str, ...]
     deadline: float = field(default_factory=lambda: DEADLINE)
+    approval_tools: tuple[str, ...] = ()
 
 
 def add_options(parser):
@@ -31,6 +32,7 @@ def add_options(parser):
     parser.add_argument("--mcp-search", action="store_true", help="启用 GitHub 和 Crossref 搜索")
     parser.add_argument("--searxng", help="改用指定的公网 HTTPS SearXNG JSON 搜索接口")
     parser.add_argument("--knowledge", type=Path, help="本地知识库目录")
+    parser.add_argument("--rag-embeddings", type=Path, help="用本地 Atman best.pt 的词向量替换默认 TF-IDF 向量")
     parser.add_argument("--memory", action="store_true", help="允许显式保存和召回长期记忆")
     parser.add_argument("--mcp-fetch", action="store_true", help="启用公开 HTTPS 网页读取，默认关闭")
     parser.add_argument("--mcp-root", type=Path, help="允许只读访问的文档目录，默认关闭")
@@ -50,7 +52,7 @@ def services(root=None, config=None, *, fetch=False, search=False, searxng=None)
     try:
         import mcp.client.stdio  # 仅在显式启用 MCP 时才依赖 SDK。
     except ImportError:
-        raise ValueError("请先执行 python -m pip install -r requirements-mcp.txt") from None
+        raise ValueError("请先执行 python -m pip install -r requirements.txt") from None
 
     result = {}
     if search or searxng is not None:
@@ -79,15 +81,20 @@ def services(root=None, config=None, *, fetch=False, search=False, searxng=None)
             raise ValueError("MCP 配置应为非空服务映射。")
         for name, entry in data.items():
             if (not NAME.fullmatch(name) or name in ("files", "web", "search") or not isinstance(entry, dict)
-                    or set(entry) != {"command", "read_only_tools"}):
+                    or "command" not in entry or set(entry) - {"command", "read_only_tools", "approval_tools"}):
                 raise ValueError("MCP 服务名称重复或配置字段无效。")
-            command, tools = entry["command"], entry["read_only_tools"]
-            if (not isinstance(command, list) or not command or not isinstance(tools, list) or not tools
+            command = entry["command"]
+            tools, gated = entry.get("read_only_tools", []), entry.get("approval_tools", [])
+            if (not isinstance(command, list) or not command or not isinstance(tools, list) or not isinstance(gated, list)
+                    or not (tools or gated)
                     or not all(isinstance(v, str) and v.strip() and "\x00" not in v for v in command)
-                    or not all(isinstance(v, str) and NAME.fullmatch(v) for v in tools)
-                    or len(tools) != len(set(tools))):
-                raise ValueError("请检查 MCP 服务的启动命令和只读工具白名单。")
-            result[name] = Service(name, tuple(command), tuple(tools))
+                    or not all(isinstance(v, str) and NAME.fullmatch(v) for v in tools + gated)
+                    or len(tools + gated) != len(set(tools + gated))):
+                raise ValueError("请检查 MCP 服务启动命令；只读与审批白名单不得重复。")
+            # 避免通过 shell 或其他 Python 环境运行示例服务。
+            if command[0] == "python":
+                command[0] = sys.executable
+            result[name] = Service(name, tuple(command), tuple(tools), approval_tools=tuple(gated))
     return tuple(result.values())
 
 
@@ -96,7 +103,7 @@ def validate(args):
         raise ToolError("invalid_arguments", "MCP 参数过长。")
 
 
-async def discover(session, name, args):
+async def discover(session, name, args, *, approved=False):
     from jsonschema import Draft202012Validator
     from referencing import Registry
 
@@ -108,7 +115,10 @@ async def discover(session, name, args):
                 continue
             # 只读声明不能代替本地白名单。拒绝缺失或矛盾的声明。
             hint = tool.annotations
-            if not hint or hint.readOnlyHint is not True or hint.destructiveHint is True:
+            if approved:
+                if not hint or hint.destructiveHint is not False:
+                    raise ToolError("permission_denied", "审批工具必须显式声明为非破坏性操作。")
+            elif not hint or hint.readOnlyHint is not True or hint.destructiveHint is True:
                 raise ToolError("permission_denied", "服务未声明该工具为只读。")
             schema = tool.inputSchema
             validator = Draft202012Validator(schema, registry=Registry())
@@ -121,7 +131,7 @@ async def discover(session, name, args):
     raise ToolError("unknown_tool", "服务未提供该工具。")
 
 
-async def request(service, name, args):
+async def request(service, name, args, *, approved=False, cancel=None):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -132,15 +142,17 @@ async def request(service, name, args):
             info = await session.initialize()
             if info.capabilities.tools is None:
                 raise ToolError("unknown_tool", "该服务未提供 MCP 工具。")
-            await discover(session, name, args)
+            await discover(session, name, args, approved=approved)
+            if cancel and cancel.is_set():
+                raise ToolError("cancelled", "操作已取消，未发送给工具。")
             return await session.call_tool(name, args)
 
 
-def invoke(service, name, args):
-    if name not in service.tools:
+def invoke(service, name, args, *, approved=False, cancel=None):
+    if name not in (service.approval_tools if approved else service.tools):
         raise ToolError("permission_denied", "工具未获授权。")
     try:
-        response = asyncio.run(request(service, name, args))
+        response = asyncio.run(request(service, name, args, approved=approved, cancel=cancel))
     except TimeoutError:
         raise ToolError("timeout", "MCP 服务响应超时。") from None
     except ExceptionGroup as exc:
@@ -172,6 +184,11 @@ def valid_result(text):
 
 def register(registry, servers):
     for server in servers:
+        for name in server.approval_tools:
+            full = f"mcp.{server.name}.{name}"
+            if full in registry.approval_tools or full in registry.names() or name in server.tools:
+                raise ValueError("审批工具与其他工具重复。")
+            registry.approval_tools[full] = server
         for name in server.tools:
             registry.register(Tool(f"mcp.{server.name}.{name}", validate, partial(invoke, server, name),
                                    valid_result, read_only=True, timeout=server.deadline + 3))

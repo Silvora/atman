@@ -13,3 +13,23 @@ AUTO = (
 
 def message(role, content):
     return {"role": role, "content": content}
+
+
+# 名称由宿主权限过滤，描述只解释接口，绝不授予执行权限。
+LOCAL_SCHEMAS = {
+    'calculator': '计算算式(expression:算式)',
+    'convert': '换算单位(value:数值,from:原单位,to:目标单位)',
+    'datetime': '查询时间日期星期(zone:城市默认北京,kind:time/date/weekday)',
+}
+
+
+def tool_prompt(schemas):
+    """短签名给 512 token 模型留出观测空间，训练和推理共用同一协议。"""
+    return ('按目标和已完成步骤选择下一步，只输出一行 JSON。'
+            '调用格式 {"tool":"名称","arguments":{"参数":"值"}}，参数值用字符串，? 表示可选。'
+            '出错时修正，目标完成后输出 {"finish":true}。工具：\n'
+            + '\n'.join(f'{key}:{spec}' for key, spec in schemas.items()))
+
+
+def local_history(history, names):
+    return [message('system', tool_prompt({k: LOCAL_SCHEMAS[k] for k in names})), *history[1:]]

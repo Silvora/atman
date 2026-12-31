@@ -31,7 +31,7 @@ class CommandTests(unittest.TestCase):
     def test_optional_dependency(self):
         with patch.dict(sys.modules, {"mcp.client.stdio": None}):
             self.assertEqual(client.services(), ())
-            with self.assertRaisesRegex(ValueError, "requirements-mcp"):
+            with self.assertRaisesRegex(ValueError, r"pip install -r requirements\.txt"):
                 client.services("docs")
 
 

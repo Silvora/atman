@@ -17,9 +17,9 @@ from torch.nn.parallel import DistributedDataParallel
 
 from ...model import AtmanLM, ModelConfig
 from ...pretraining.training import atomic_save, learning_rate, project_path, sha256_file
-from ...training_config import DPO_CONFIG, load_config
+from ...utils.training_config import DPO_CONFIG, load_config
 from ..data import collate_batch, load_sft_tokenizer, preference_identity
-from ..evaluate import encode_history
+from ...utils.generation import encode_history
 from .verified import TARGETS
 from ..sft.training import _save_best_from_latest, _validate_settings, output_directory, training_output
 

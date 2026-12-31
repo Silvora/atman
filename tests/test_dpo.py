@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from src.alignment.dpo.train import completion_logps, dpo_terms, pair_batch
-from src.training_config import DPO_CONFIG, PRETRAIN_CONFIG, SFT_CONFIG, load_config
+from src.utils.training_config import DPO_CONFIG, PRETRAIN_CONFIG, SFT_CONFIG, load_config
 
 
 class NextTokenTable(torch.nn.Module):

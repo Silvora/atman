@@ -14,7 +14,7 @@ from torch.nn.parallel import DistributedDataParallel
 
 from ...model import AtmanLM, ModelConfig
 from ...pretraining.training import atomic_save, learning_rate, project_path, sha256_file
-from ...run_directory import fresh_output_directory
+from ...utils.run_directory import fresh_output_directory
 from ..data import SFTDataset, collate_batch, load_targeted
 
 
@@ -179,20 +179,40 @@ def run(config: dict, device: torch.device, rank: int = 0, world_size: int = 1):
     if manifest["max_seq_len"] > model_config.max_seq_len:
         raise ValueError(f"SFT 序列长度超过基座上下文上限 {model_config.max_seq_len}")
 
-    global_batch = config["batch_size"] * world_size
+    torch.manual_seed(config["seed"])
+    model = AtmanLM(model_config)
+    model.load_state_dict(state["model"], strict=True)
+    del state
+    return fit_supervised(config, device, rank, world_size, model=model, train=train, validation=validation,
+                          identity=identity, initial=initial, output=output)
+
+
+def fit_supervised(config, device, rank, world_size, *, model, train, validation, identity, initial, output,
+                   dry_run=False, retention=None):
+    """监督微调和离线动作蒸馏共用更新逻辑；由各阶段校验父权重、构建标签。"""
+    model_config = model.config
+    global_batch = config.get("global_batch_size", config["batch_size"] * world_size)
+    if type(global_batch) is not int or global_batch < 1:
+        raise ValueError("global_batch_size 必须为正整数")
     steps_per_epoch = math.ceil(len(train) / global_batch)
     total_steps = steps_per_epoch * config["epochs"]
     step, best_step, best_loss = 0, 0, math.inf
     if rank == 0:
-        print(f"SFT {model_config.size.upper()} | 从 {initial} 开始 | "
+        print(f"{identity['stage'].upper()} {model_config.size.upper()} | 从 {initial} 开始 | "
               f"训练 {len(train):,} 样本 | 验证 {len(validation):,} 样本 | "
               f"全局批量 {global_batch} | {device} × {world_size} | step {step}/{total_steps}", flush=True)
-    torch.manual_seed(config["seed"])
-    model = AtmanLM(model_config)
-    model.load_state_dict(state["model"], strict=True)
     model.to(device)
-    del state
     mixed_precision = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    if dry_run:
+        # 不创建优化器或输出目录，也不覆盖已有的检查点。
+        for name, data in (("训练", train), ("验证", validation), ("对话保持", retention)):
+            if data is None:
+                continue
+            preview = torch.utils.data.Subset(data, range(min(len(data), config["batch_size"] * world_size)))
+            value, tokens = _evaluate(model, preview, config["batch_size"], device, rank, world_size, mixed_precision)
+            if rank == 0:
+                print(f"{name} dry-run 成功 | loss={value:.4f} | 监督 token={tokens:,}", flush=True)
+        return
     optimizer = make_sft_optimizer(model, config["learning_rate"], config["weight_decay"])
     wrapped = model
     if world_size > 1:
@@ -224,11 +244,21 @@ def run(config: dict, device: torch.device, rank: int = 0, world_size: int = 1):
                 if step in milestones:
                     value, val_tokens = _evaluate(model, validation, config["batch_size"], device,
                                                   rank, world_size, mixed_precision)
+                    metrics = {}
+                    if retention is not None:
+                        # 两类验证各占一半，不让较长的开放回答淹没工具决策，也不以测试题选权重。
+                        replay, n = _evaluate(model, retention, config["batch_size"], device,
+                                              rank, world_size, mixed_precision)
+                        metrics = {"tool_loss": value, "retention_loss": replay, "retention_tokens": n}
+                        if rank == 0:
+                            print(f"工具 loss={value:.5f} | 对话保持 loss={replay:.5f}", flush=True)
+                        value = (value + replay) / 2
+                        val_tokens += n
                     if value < best_loss:
                         best_step, best_loss = step, value
                     if rank == 0:
                         checkpoint = {
-                            **identity, "model": model.state_dict(), "model_config": asdict(model_config),
+                            **identity, **metrics, "model": model.state_dict(), "model_config": asdict(model_config),
                             "optimizer": optimizer.state_dict(), "global_batch_size": global_batch,
                             "step": step, "total_steps": total_steps, "best_step": best_step,
                             "validation_loss": value, "validation_tokens": val_tokens, "best_validation_loss": best_loss,

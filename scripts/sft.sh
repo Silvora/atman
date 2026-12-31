@@ -71,7 +71,7 @@ case "$devices" in
 esac
 
 if [[ $worker == false ]]; then
-    exec python -B -m src.background "outputs/logs/sft_${profile}.log" \
+    exec python -B -m src.utils.background "outputs/logs/sft_${profile}.log" \
         bash scripts/sft.sh --worker "$profile" "$devices"
 fi
 

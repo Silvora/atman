@@ -23,9 +23,11 @@ class Registry:
             raise ValueError("工具超时必须为有限正数")
         self.timeout = timeout
         self._tools = {}
+        # 待审批的 MCP 服务不属于可执行工具集，Runtime 和模型均不可直接调用。
+        self.approval_tools = {}
 
     def register(self, tool: Tool):
-        if not tool.name or tool.name in self._tools:
+        if not tool.name or tool.name in self._tools or tool.name in self.approval_tools:
             raise ValueError("工具名为空或已注册")
         if tool.read_only is not True:
             raise ValueError("仅允许注册只读工具")
